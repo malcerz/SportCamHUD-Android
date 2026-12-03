@@ -124,7 +124,7 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
         checkGitHubUpdate(manual = false)
     }
 
-    fun setAutoUpdateChecks(enabled: Boolean) {
+    fun changeAutoUpdateChecks(enabled: Boolean) {
         autoUpdateChecks = enabled
         prefs.edit().putBoolean("github_auto_updates", enabled).apply()
         if (enabled) checkGitHubUpdate(manual = false)
