@@ -25,6 +25,9 @@ import com.sportcamhud.app.garmin.KeystoreTokenStore
 import com.sportcamhud.app.render.AndroidHudCanvas
 import com.sportcamhud.app.render.TileCache
 import com.sportcamhud.app.video.VideoInfo
+import com.sportcamhud.app.update.AvailableUpdate
+import com.sportcamhud.app.update.GitHubUpdater
+import com.sportcamhud.app.update.InstallLaunch
 import com.sportcamhud.core.fit.FitReader
 import com.sportcamhud.core.fit.FitSummary
 import com.sportcamhud.core.garmin.ActivityCandidate
@@ -56,6 +59,7 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
     private val ctx: Context get() = getApplication()
     private val prefs = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private val layoutFile = File(app.filesDir, "layout.json")
+    private val githubUpdater = GitHubUpdater(app)
 
     val player: ExoPlayer = ExoPlayer.Builder(app).build()
     val tiles = TileCache(File(app.cacheDir, "tiles_v2")) // v2: CARTO tiles with the API-key stamp are not reused
@@ -104,6 +108,99 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
     var crashReport by mutableStateOf(CrashLog.takeReport(app))
     var clipEndMs by mutableLongStateOf(0L)
     private var exportJob: Job? = null
+
+    /** Signed APK releases from github.com/malcerz/SportCamHUD-Android. */
+    var autoUpdateChecks by mutableStateOf(prefs.getBoolean("github_auto_updates", true)); private set
+    var checkingUpdate by mutableStateOf(false); private set
+    var downloadingUpdate by mutableStateOf(false); private set
+    var updateDownloadProgress by mutableIntStateOf(0); private set
+    var updateAvailable by mutableStateOf<AvailableUpdate?>(null); private set
+    var updateMessage by mutableStateOf<String?>(null); private set
+    var downloadedUpdate by mutableStateOf<File?>(null); private set
+    val currentVersionName: String get() = githubUpdater.installedVersionName
+    val currentVersionCode: Long get() = githubUpdater.installedVersionCode
+
+    init {
+        checkGitHubUpdate(manual = false)
+    }
+
+    fun setAutoUpdateChecks(enabled: Boolean) {
+        autoUpdateChecks = enabled
+        prefs.edit().putBoolean("github_auto_updates", enabled).apply()
+        if (enabled) checkGitHubUpdate(manual = false)
+    }
+
+    /** Automatic checks occur at most once per 12 h, do not block app launch. */
+    fun checkGitHubUpdate(manual: Boolean = true) {
+        if (checkingUpdate || downloadingUpdate) return
+        val now = System.currentTimeMillis()
+        if (!manual) {
+            if (!autoUpdateChecks) return
+            val last = prefs.getLong("github_update_last_check_ms", 0L)
+            if (now - last in 0 until 12 * 60 * 60 * 1000L) return
+        }
+        checkingUpdate = true
+        if (manual) updateMessage = "Sprawdzam GitHub Releases…"
+        viewModelScope.launch {
+            try {
+                val newer = githubUpdater.checkForNewVersion()
+                prefs.edit().putLong("github_update_last_check_ms", System.currentTimeMillis()).apply()
+                updateAvailable = newer
+                if (newer == null && manual) {
+                    updateMessage = "Masz najnowszą wersję: v$currentVersionName (build $currentVersionCode)."
+                } else if (newer != null) {
+                    updateMessage = "Dostępna aktualizacja v${newer.versionName} (build ${newer.versionCode})."
+                }
+            } catch (e: Exception) {
+                if (manual) updateMessage = "Nie udało się sprawdzić aktualizacji: ${e.message}"
+                else android.util.Log.w("SportCamHUD-Update", "Sprawdzenie aktualizacji nie powiodło się", e)
+            } finally {
+                checkingUpdate = false
+            }
+        }
+    }
+
+    fun dismissUpdate() {
+        updateAvailable = null
+    }
+
+    fun downloadGitHubUpdate() {
+        val offer = updateAvailable ?: return
+        if (downloadingUpdate || checkingUpdate || exporting) return
+        downloadingUpdate = true
+        downloadedUpdate = null
+        updateDownloadProgress = 0
+        updateMessage = "Pobieranie podpisanego APK z GitHuba…"
+        viewModelScope.launch {
+            try {
+                val file = githubUpdater.downloadVerified(offer) { progress ->
+                    withContext(Dispatchers.Main) { updateDownloadProgress = progress }
+                }
+                downloadedUpdate = file
+                updateMessage = "APK v${offer.versionName} pobrane. SHA-256 i podpis deweloperski są zgodne."
+            } catch (e: Exception) {
+                updateMessage = "Aktualizacja odrzucona: ${e.message}"
+            } finally {
+                downloadingUpdate = false
+            }
+        }
+    }
+
+    fun installGitHubUpdate() {
+        val apk = downloadedUpdate ?: return
+        try {
+            when (githubUpdater.launchInstaller(apk)) {
+                InstallLaunch.PERMISSION_REQUIRED ->
+                    updateMessage = "Zezwól na instalowanie z tej aplikacji, wróć i naciśnij Zainstaluj."
+                InstallLaunch.INSTALLER_OPENED -> {
+                    updateMessage = "Zatwierdź aktualizację w systemowym instalatorze Androida."
+                    updateAvailable = null
+                }
+            }
+        } catch (e: Exception) {
+            updateMessage = "Nie udało się uruchomić instalatora: ${e.message}"
+        }
+    }
 
     /** UTC of the first video frame: from the camera's GPS when present, else the MP4 date. */
     val videoStartUtc: Long? get() = camera?.utcStartMs ?: video?.creationTime
