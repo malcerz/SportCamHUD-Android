@@ -1,5 +1,7 @@
 # SportCamHUD na Androida
 
+**[Pobierz najnowszy podpisany APK](https://github.com/malcerz/SportCamHUD-Android/releases/download/latest/SportCamHUD-release.apk)** · [GitHub Releases](https://github.com/malcerz/SportCamHUD-Android/releases/tag/latest)
+
 Port windowsowej aplikacji (PySide6) nakładającej telemetrię na nagrania z kamer sportowych.
 Kotlin + Jetpack Compose, minSdk 26 (Android 8.0), eksport przez Media3 Transformer.
 
@@ -40,6 +42,32 @@ Wymagane: JDK 17+, Android SDK 36.
   i szacowany czas do końca (na podstawie postępu Media3). Przy finalizacji ETA jest orientacyjne.
   Udostępnianie działa z systemowej galerii.
   Aplikację można też otworzyć przez „Udostępnij” z galerii.
+
+## Aktualizacje przez GitHub (Android 1.4.0+)
+
+- Od wersji **1.4.0** aplikacja samodzielnie sprawdza aktualizacje w publicznym repo
+  `malcerz/SportCamHUD-Android` przy uruchomieniu, najwyżej raz na 12 godzin.
+  W **Ustawienia → Aktualizacje z GitHub** można wyłączyć sprawdzanie automatyczne
+  lub uruchomić **Sprawdź aktualizacje** ręcznie.
+- Gdy pojawi się nowszy `versionCode`, program pokaże wersję i zapyta o zgodę.
+  Po kliknięciu **Pobierz aktualizację** pobierze `SportCamHUD-release.apk` z
+  GitHub Releases. Sprawdza SHA-256, rozmiar, identyfikator paczki,
+  `versionCode` i **zgodność podpisu deweloperskiego** z zainstalowaną aplikacją.
+  Dopiero po tych kontrolach przycisk **Zainstaluj** otwiera instalator Androida.
+- **Nie ma cichej instalacji**: użytkownik musi zatwierdzić ją w Androidzie.
+  Przy pierwszej aktualizacji Android może poprosić o włączenie opcji
+  „Zezwalaj z tego źródła” dla SportCamHUD. Po jej przyznaniu wróć do
+  aplikacji i ponownie kliknij **Zainstaluj**.
+- GitHub Actions generuje `SportCamHUD-update.json` bezpośrednio na podstawie
+  *podpisanego APK*, publikuje go razem z APK w wydaniu `latest` i uzupełnia
+  nazwę wydania numerem wersji. Ręczne utrzymywanie pliku manifestu nie jest wymagane.
+- **Ważne dla kolejnych wersji:** aby program zaoferował aktualizację, trzeba
+  podnieść `versionCode` w `app/build.gradle.kts` (oraz odpowiednio
+  `versionName`). Przebudowa z niezmienionym `versionCode` nie będzie
+  wykrywana jako nowa wersja.
+- Wersję **1.4.0 trzeba jeszcze pobrać i zainstalować ręcznie**, ponieważ starsze
+  wersje aplikacji nie miały wbudowanego updatera. Wszystkie następne aktualizacje
+  będą wykrywane w samej aplikacji.
 
 ## Kodeki i benchmark eksportu (Android 1.3.0)
 
