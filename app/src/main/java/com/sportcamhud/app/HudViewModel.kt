@@ -145,6 +145,11 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val newer = githubUpdater.checkForNewVersion()
                 prefs.edit().putLong("github_update_last_check_ms", System.currentTimeMillis()).apply()
+                if (newer?.versionCode != updateAvailable?.versionCode) {
+                    // A previously downloaded APK may belong to a different release.
+                    downloadedUpdate = null
+                    updateDownloadProgress = 0
+                }
                 updateAvailable = newer
                 if (newer == null && manual) {
                     updateMessage = "Masz najnowszą wersję: v$currentVersionName (build $currentVersionCode)."
