@@ -75,9 +75,14 @@ class GitHubUpdater(private val ctx: Context) {
                 error("GitHub: HTTP ${conn.responseCode}. Sprawdź połączenie lub Releases.")
             // Avoid parsing an unexpectedly large or hostile response.
             val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
-                val buffer = CharArray(16385)
-                val count = reader.read(buffer)
-                if (count < 0) "" else String(buffer, 0, count)
+                val buffer = CharArray(4096)
+                val out = StringBuilder()
+                while (out.length <= 16384) {
+                    val n = reader.read(buffer, 0, minOf(buffer.size, 16385 - out.length))
+                    if (n < 0) break
+                    out.append(buffer, 0, n)
+                }
+                out.toString()
             }
             require(raw.length <= 16384) { "Nieprawidłowy manifest aktualizacji." }
             val json = JSONObject(raw)
