@@ -79,6 +79,45 @@ jobs:
           NORMALIZED_CERT_INFO="$(printf "%s\n" "$APK_CERT_INFO" | tr "[:upper:]" "[:lower:]" | tr -d ":")"
           test -n "$KEY_SHA" && grep -Fq "$KEY_SHA" <<< "$NORMALIZED_CERT_INFO" || { echo "::error::APK signing certificate does not match the developer keystore."; exit 1; }
           echo "APK signature matches configured developer keystore."
+      # Make the manifest from the ACTUAL signed APK, never from a manually
+      # maintained version string. The application rejects any SHA/signature mismatch.
+      - name: Generate signed release update manifest
+        if: github.event_name != 'pull_request'
+        shell: bash
+        run: |
+          set -euo pipefail
+          AAPT="$(find "$ANDROID_HOME/build-tools" -type f -name aapt | sort -V | tail -n 1)"
+          test -x "$AAPT" || { echo "::error::Android aapt not found."; exit 1; }
+          export AAPT
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          import pathlib
+          import re
+          import subprocess
+
+          apk = pathlib.Path("SportCamHUD-release.apk")
+          badging = subprocess.check_output([os.environ["AAPT"], "dump", "badging", str(apk)], text=True)
+          m = re.search(r"^package: name='([^']+)' versionCode='([0-9]+)' versionName='([^']+)'", badging, re.M)
+          if not m or m.group(1) != "com.sportcamhud.app":
+              raise SystemExit("Signed APK package/version not found or unexpected")
+          package, code, name = m.groups()
+          manifest = {
+              "packageName": package,
+              "versionCode": int(code),
+              "versionName": name,
+              "sha256": hashlib.sha256(apk.read_bytes()).hexdigest(),
+              "bytes": apk.stat().st_size,
+          }
+          pathlib.Path("SportCamHUD-update.json").write_text(
+              json.dumps(manifest, separators=(",", ":"), ensure_ascii=False) + "\n",
+              encoding="utf-8",
+          )
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env:
+              env.write(f"SPORTCAMHUD_RELEASE_NAME=SportCamHUD v{name} (build {code})\n")
+          print(f"Manifest generated for {package} v{name} (code {code}), SHA-256={manifest['sha256']}")
+          PY
       - uses: actions/upload-artifact@v4
         if: github.event_name == 'pull_request'
         with:
@@ -88,12 +127,16 @@ jobs:
         if: github.event_name != 'pull_request'
         with:
           name: SportCamHUD-signed-release-apk
-          path: SportCamHUD-release.apk
+          path: |
+            SportCamHUD-release.apk
+            SportCamHUD-update.json
       - name: Publish signed APK to latest release
         if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
-          name: SportCamHUD (najnowsza wersja)
+          name: ${{ env.SPORTCAMHUD_RELEASE_NAME }}
           prerelease: true
-          files: SportCamHUD-release.apk
+          files: |
+            SportCamHUD-release.apk
+            SportCamHUD-update.json

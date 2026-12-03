@@ -26,6 +26,34 @@ fun SettingsTab(vm: HudViewModel, onConnectGarmin: () -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Aktualizacje z GitHub", style = MaterialTheme.typography.titleMedium)
+                Text("Zainstalowana: v${vm.currentVersionName} (build ${vm.currentVersionCode})")
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Sprawdzaj automatycznie przy uruchomieniu",
+                        modifier = Modifier.weight(1f))
+                    Switch(
+                        checked = vm.autoUpdateChecks,
+                        onCheckedChange = vm::changeAutoUpdateChecks,
+                    )
+                }
+                OutlinedButton(
+                    onClick = { vm.checkGitHubUpdate(manual = true) },
+                    enabled = !vm.checkingUpdate && !vm.downloadingUpdate,
+                ) {
+                    Text(if (vm.checkingUpdate) "Sprawdzanie…" else "Sprawdź aktualizacje")
+                }
+                vm.updateMessage?.let { msg ->
+                    Text(msg, style = MaterialTheme.typography.bodySmall)
+                }
+                Text(
+                    "Nowe wersje pobierane są z Releases repozytorium malcerz/SportCamHUD-Android. " +
+                        "Instalacja wymaga Twojej zgody w systemowym instalatorze; nie ma cichej aktualizacji.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Garmin Connect", style = MaterialTheme.typography.titleMedium)
                 Text(
                     if (vm.garminConnected) "Połączono" + (vm.garminUser?.let { " jako $it" } ?: "") + "."
