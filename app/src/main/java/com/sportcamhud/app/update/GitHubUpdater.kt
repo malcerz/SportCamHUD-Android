@@ -107,7 +107,7 @@ class GitHubUpdater(private val ctx: Context) {
         onProgress: suspend (Int) -> Unit,
     ): File = withContext(Dispatchers.IO) {
         val file = apkFile
-        val tmp = File(file.parentFile, file.name + ".part")
+        val tmp = File(file.parentFile, "SportCamHUD-release.partial.apk")
         file.parentFile?.mkdirs()
         tmp.delete()
         file.delete()
