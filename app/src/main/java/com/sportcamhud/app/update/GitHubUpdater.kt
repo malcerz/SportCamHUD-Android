@@ -49,8 +49,8 @@ class GitHubUpdater(private val ctx: Context) {
     val installedVersionName: String get() = packageInfo(ctx.packageName).versionName ?: "?"
     val installedVersionCode: Long get() = versionCode(packageInfo(ctx.packageName))
 
+    @Suppress("DEPRECATION")
     private fun packageInfo(name: String): PackageInfo =
-        @Suppress("DEPRECATION")
         ctx.packageManager.getPackageInfo(name, 0)
 
     @Suppress("DEPRECATION")
@@ -74,7 +74,11 @@ class GitHubUpdater(private val ctx: Context) {
             if (conn.responseCode != HttpURLConnection.HTTP_OK)
                 error("GitHub: HTTP ${conn.responseCode}. Sprawdź połączenie lub Releases.")
             // Avoid parsing an unexpectedly large or hostile response.
-            val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText().take(16385) }
+            val raw = conn.inputStream.bufferedReader(Charsets.UTF_8).use { reader ->
+                val buffer = CharArray(16385)
+                val count = reader.read(buffer)
+                if (count < 0) "" else String(buffer, 0, count)
+            }
             require(raw.length <= 16384) { "Nieprawidłowy manifest aktualizacji." }
             val json = JSONObject(raw)
             require(json.getString("packageName") == ctx.packageName) {
