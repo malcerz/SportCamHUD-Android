@@ -33,7 +33,7 @@ fun SettingsTab(vm: HudViewModel, onConnectGarmin: () -> Unit) {
                         modifier = Modifier.weight(1f))
                     Switch(
                         checked = vm.autoUpdateChecks,
-                        onCheckedChange = vm::setAutoUpdateChecks,
+                        onCheckedChange = vm::changeAutoUpdateChecks,
                     )
                 }
                 OutlinedButton(
