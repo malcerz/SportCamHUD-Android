@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -41,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.sportcamhud.app.HudViewModel
+import com.sportcamhud.app.update.AvailableUpdate
 import com.sportcamhud.app.garmin.GarminLoginScreen
 import com.sportcamhud.core.garmin.ActivityMatcher
 import java.time.Instant
@@ -116,6 +118,9 @@ fun SportCamHudApp(vm: HudViewModel) {
 
         vm.activityChoices?.let { ActivityChoiceDialog(it, onChoose = vm::chooseActivity) }
         vm.crashReport?.let { CrashReportDialog(it, onClose = { vm.crashReport = null }) }
+        if (!vm.exporting && vm.crashReport == null && vm.activityChoices == null) {
+            vm.updateAvailable?.let { update -> GitHubUpdateDialog(vm, update) }
+        }
     }
 }
 
@@ -186,6 +191,58 @@ fun CrashReportDialog(report: String, onClose: () -> Unit) {
                 TextButton(onClick = { clipboard.setText(AnnotatedString(report)) }) { Text("Kopiuj") }
                 TextButton(onClick = onClose) { Text("Zamknij") }
             }
+        },
+    )
+}
+
+/** Requires a deliberate tap to download and a separate Android system confirmation to install. */
+@Composable
+private fun GitHubUpdateDialog(vm: HudViewModel, update: AvailableUpdate) {
+    AlertDialog(
+        onDismissRequest = vm::dismissUpdate,
+        title = { Text("Nowa wersja SportCamHUD") },
+        text = {
+            Column {
+                Text("Dostępna v${update.versionName} (build ${update.versionCode}).")
+                Text("Zainstalowana v${vm.currentVersionName} (build ${vm.currentVersionCode}).")
+                Text(
+                    "Aktualizacja pochodzi z GitHub Releases. Przed instalacją " +
+                        "sprawdzimy SHA-256 oraz zgodność podpisu z obecną aplikacją.",
+                    modifier = Modifier.padding(top = 8.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+                if (vm.downloadingUpdate) {
+                    LinearProgressIndicator(
+                        progress = { vm.updateDownloadProgress / 100f },
+                        modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                    )
+                    Text("Pobieranie: ${vm.updateDownloadProgress}%")
+                }
+                vm.updateMessage?.let { message ->
+                    Text(message, modifier = Modifier.padding(top = 8.dp),
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (vm.downloadedUpdate != null) vm.installGitHubUpdate()
+                    else vm.downloadGitHubUpdate()
+                },
+                enabled = !vm.downloadingUpdate && !vm.checkingUpdate,
+            ) {
+                Text(
+                    when {
+                        vm.downloadingUpdate -> "Pobieranie…"
+                        vm.downloadedUpdate != null -> "Zainstaluj"
+                        else -> "Pobierz aktualizację"
+                    }
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = vm::dismissUpdate) { Text("Później") }
         },
     )
 }
