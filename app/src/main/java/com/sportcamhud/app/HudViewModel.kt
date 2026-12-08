@@ -100,6 +100,8 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
         end - start
     }
 
+    val projectOutputVideo: VideoInfo? get() = videos.firstOrNull { trimFor(it).let { (a,b) -> b > a } } ?: video
+
     private fun trimFor(info: VideoInfo): Pair<Long, Long> {
         val raw = if (video?.uri == info.uri) clipStartMs to clipEndMs
             else trims[info.uri] ?: (0L to info.durationMs)
@@ -274,6 +276,7 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
     /** A project owns multiple source MP4s, but each retains its own GPMF clock and trim. */
     fun openVideos(uris: List<Uri>, append: Boolean = false) {
         if (uris.isEmpty() || busy || exporting) return
+        player.pause()
         busy = true
         viewModelScope.launch {
             try {
@@ -294,21 +297,22 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
                     trims.clear()
                     if (!manualFit) clearTelemetry()
                 } else video?.let { trims[it.uri] = clipStartMs to clipEndMs }
-                videos = ((if (append) videos else emptyList()) + infos)
+                val newVideos = ((if (append) videos else emptyList()) + infos)
                     .distinctBy { it.uri }
                     .sortedWith(compareBy<VideoInfo> { it.creationTime ?: Long.MAX_VALUE }.thenBy { it.name })
                 // Pre-read each camera stream before starting playback, so crossing a
                 // file boundary never shows the previous file's camera telemetry.
-                val missing = videos.filter { it.uri !in cameraCache }
+                val missing = newVideos.filter { it.uri !in cameraCache }
                 for ((i, info) in missing.withIndex()) {
                     status = "Odczyt GPMF ${i + 1}/${missing.size}: ${info.name}"
                     cameraCache[info.uri] = withContext(Dispatchers.IO) { readCameraTelemetry(info.uri) }
                 }
-                val next = if (append) video?.takeIf { it in videos } ?: videos.first() else videos.first()
+                val next = if (append) video?.takeIf { it in newVideos } ?: newVideos.first() else newVideos.first()
                 val resumePosition = if (append && video?.uri == next.uri) player.currentPosition else 0L
                 changingPlaylist = true
                 try {
                     player.pause()
+                    videos = newVideos
                     activateVideo(next)
                     player.setMediaItems(videos.map { MediaItem.fromUri(it.uri) }, videos.indexOf(next), resumePosition)
                     player.prepare()
