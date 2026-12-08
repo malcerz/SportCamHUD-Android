@@ -50,7 +50,7 @@ class HudCompositor(private val caches: RenderCaches = RenderCaches()) {
         val info = field?.let { frame?.info(it) ?: Fields.INFO[it] ?: CameraTelemetry.INFO[it] }
         val raw = field?.let { frame?.values?.get(it) }
         val value = raw?.let { convert(field, it) }
-        val unit = cfg.string("unit", info?.unit ?: "")
+        val unit = cfg.string("unit", "").ifBlank { info?.unit ?: "" }
         val decimals = if ("decimals" in cfg) cfg.int("decimals", 0) else info?.decimals ?: 1
         return Bound(field, value, unit, cfg.label, decimals)
     }
@@ -71,14 +71,14 @@ class HudCompositor(private val caches: RenderCaches = RenderCaches()) {
                         if (cfg.string("gauge_style", "") == "compass") {
                             CompassRenderer.draw(ctx, cfg, b.value)
                         } else {
-                            val txt = ValueFormat.format(b.value, if ("decimals" in cfg) b.decimals else 0, b.unit, cfg.bool("show_units", false))
-                            val (lo, hi) = range(ctx, cfg, b.field, frame?.dataset)
+                            val txt = ValueFormat.format(b.value, if ("decimals" in cfg) b.decimals else 0, b.unit, cfg.bool("show_units", true))
+                            val (lo, hi) = range(ctx, cfg, b.field, if (b.field == Fields.DISTANCE) frame?.activityDataset else frame?.dataset)
                             GaugeRenderer.draw(ctx, cfg.withAll(mapOf("min_val" to lo, "max_val" to hi)), b.value, txt)
                         }
                     }
                     "compass" -> CompassRenderer.draw(ctx, cfg, b.value)
                     "bar", "segment_bar" -> {
-                        val range = range(ctx, cfg, b.field, frame?.dataset)
+                        val range = range(ctx, cfg, b.field, if (b.field == Fields.DISTANCE) frame?.activityDataset else frame?.dataset)
                         BarRenderer.draw(ctx, cfg, b.value, ValueFormat.format(b.value, b.decimals, b.unit, withUnit), b.unit, b.label, range)
                     }
                     "chart" -> {
