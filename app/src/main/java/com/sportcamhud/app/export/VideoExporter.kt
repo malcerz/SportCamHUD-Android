@@ -304,6 +304,8 @@ class VideoExporter(private val context: Context) {
         }
         @Suppress("DEPRECATION")
         val composition = Composition.Builder(EditedMediaItemSequence(edited))
+            // Some chapters can lack audio; fill those gaps with silence instead of losing later sound.
+            .experimentalSetForceAudioTrack(!benchmark && segments.size > 1)
             .setHdrMode(plan.hdrMode)
             .build()
 
