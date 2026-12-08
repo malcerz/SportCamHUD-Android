@@ -43,6 +43,15 @@ Wymagane: JDK 17+, Android SDK 36.
   Udostępnianie działa z systemowej galerii.
   Aplikację można też otworzyć przez „Udostępnij” z galerii.
 
+## Projekty wieloplikowe (Android 1.5.0)
+
+- W **Projekt → Wybierz filmy MP4** zaznacz kolejne rozdziały nagrania; opcja **Dodaj MP4** dołącza pliki do projektu.
+- Kolejność jest ustalana według daty utworzenia pliku MP4, a następnie nazwy. Podgląd odtwarza wszystkie źródła kolejno, ze wspólnym suwakiem czasu.
+- Projekt używa wspólnego FIT i układu HUD; każdy plik zachowuje własne GPMF i zakres przycięcia. W eksporcie zakres dotyczy aktywnego klipu; wszystkie niepuste fragmenty są łączone.
+- **Połącz i renderuj jeden film z HUD** tworzy jeden wynikowy MP4 za pomocą jednej sekwencji Media3, we wspólnej rozdzielczości pierwszego uwzględnionego klipu. Zachowuje dźwięk; fragmenty bez audio otrzymują ciszę. Nie tworzy osobnych wynikowych MP4 dla poszczególnych rozdziałów.
+- Wykresy i trasa są ograniczone do zakresu aktualnego klipu, a wartości narastające FIT zachowują czas i dystans aktywności. Benchmark nadal mierzy aktywny klip.
+- Edytor wskaźników obsługuje pinch-to-zoom 1–4×, przesuwanie widoku i przeciąganie wskaźników w powiększeniu; zapisane pozycje HUD nie zależą od zoomu.
+
 ## Aktualizacje przez GitHub (Android 1.4.0+)
 
 - Od wersji **1.4.0** aplikacja samodzielnie sprawdza aktualizacje w publicznym repo
