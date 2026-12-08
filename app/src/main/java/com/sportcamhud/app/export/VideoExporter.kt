@@ -76,6 +76,14 @@ data class BenchmarkResult(
 @OptIn(UnstableApi::class)
 class VideoExporter(private val context: Context) {
 
+    /** One source segment in a sequential project; its HUD is bound to its own telemetry. */
+    data class Segment(
+        val input: Uri,
+        val startMs: Long,
+        val endMs: Long?,
+        val overlayFactory: (mode: BenchmarkMode, onFrame: () -> Unit) -> HudOverlay,
+    )
+
     /** Output size and HDR handling for one render attempt. */
     data class Plan(val width: Int, val height: Int, val hdrMode: Int, val label: String)
 
@@ -162,7 +170,20 @@ class VideoExporter(private val context: Context) {
         log: (String) -> Unit,
         onProgress: (Int) -> Unit,
         onStats: (ExportStats) -> Unit,
+    ): Uri = exportProject(listOf(Segment(input, clipStartMs, clipEndMs, overlayFactory)),
+        outputName, plans, codec, log, onProgress, onStats)
+
+    /** One Transformer composition, one output encoder and one final MP4. */
+    suspend fun exportProject(
+        segments: List<Segment>,
+        outputName: String,
+        plans: List<Plan>,
+        codec: VideoCodec,
+        log: (String) -> Unit,
+        onProgress: (Int) -> Unit,
+        onStats: (ExportStats) -> Unit,
     ): Uri {
+        require(segments.isNotEmpty() && plans.isNotEmpty())
         val out = File(context.cacheDir, "export_${System.currentTimeMillis()}.mp4")
         val errors = mutableListOf<String>()
         try {
@@ -173,7 +194,7 @@ class VideoExporter(private val context: Context) {
                 try {
                     // A failed Transformer may have released the previous overlay's GL texture.
                     // Give every attempt its own bitmap, compositor and GL lifetime.
-                    render(input, clipStartMs, clipEndMs, overlayFactory, plan, codec,
+                    renderProject(segments, plan, codec,
                         BenchmarkMode.FULL_OVERLAY, benchmark = false, out, log, onProgress, onStats)
                     log("render OK: ${plan.label}")
                     errors.clear()
@@ -245,28 +266,44 @@ class VideoExporter(private val context: Context) {
         log: (String) -> Unit,
         onProgress: (Int) -> Unit,
         onStats: (ExportStats) -> Unit,
+    ): RenderRun = renderProject(
+        listOf(Segment(input, clipStartMs, clipEndMs, overlayFactory)),
+        plan, codec, mode, benchmark, out, log, onProgress, onStats,
+    )
+
+    private suspend fun renderProject(
+        segments: List<Segment>,
+        plan: Plan,
+        codec: VideoCodec,
+        mode: BenchmarkMode,
+        benchmark: Boolean,
+        out: File,
+        log: (String) -> Unit,
+        onProgress: (Int) -> Unit,
+        onStats: (ExportStats) -> Unit,
     ): RenderRun {
         val frameCount = AtomicLong(0L)
-        val overlay = if (mode == BenchmarkMode.CODEC_ONLY) null
-            else overlayFactory(mode) { frameCount.incrementAndGet() }
-        val clipping = MediaItem.ClippingConfiguration.Builder().setStartPositionMs(clipStartMs).apply {
-            if (clipEndMs != null) setEndPositionMs(clipEndMs)
-        }.build()
-        val item = MediaItem.Builder().setUri(input).setClippingConfiguration(clipping).build()
-        // Keep Presentation in ALL 3 modes to run the same decode, GL scale and
-        // encoder; omit only the BitmapOverlay in the baseline. Verify transcode
-        // via ExportResult so a fast remux is never mistaken for encode speed.
-        val videoEffects = mutableListOf<Effect>(
-            Presentation.createForWidthAndHeight(
-                plan.width, plan.height, Presentation.LAYOUT_SCALE_TO_FIT),
-        )
-        if (overlay != null) videoEffects += OverlayEffect(listOf<TextureOverlay>(overlay))
-        val edited = EditedMediaItem.Builder(item)
-            .setRemoveAudio(benchmark)
-            .setEffects(Effects(listOf(), videoEffects))
-            .build()
+        val edited = segments.map { segment ->
+            val overlay = if (mode == BenchmarkMode.CODEC_ONLY) null
+                else segment.overlayFactory(mode) { frameCount.incrementAndGet() }
+            val clipping = MediaItem.ClippingConfiguration.Builder()
+                .setStartPositionMs(segment.startMs).apply {
+                    if (segment.endMs != null) setEndPositionMs(segment.endMs)
+                }.build()
+            val item = MediaItem.Builder().setUri(segment.input).setClippingConfiguration(clipping).build()
+            // Each item is scaled to the same output dimensions before its own HUD.
+            val videoEffects = mutableListOf<Effect>(
+                Presentation.createForWidthAndHeight(
+                    plan.width, plan.height, Presentation.LAYOUT_SCALE_TO_FIT),
+            )
+            if (overlay != null) videoEffects += OverlayEffect(listOf<TextureOverlay>(overlay))
+            EditedMediaItem.Builder(item)
+                .setRemoveAudio(benchmark)
+                .setEffects(Effects(listOf(), videoEffects))
+                .build()
+        }
         @Suppress("DEPRECATION")
-        val composition = Composition.Builder(EditedMediaItemSequence(listOf(edited)))
+        val composition = Composition.Builder(EditedMediaItemSequence(edited))
             .setHdrMode(plan.hdrMode)
             .build()
 
