@@ -72,6 +72,12 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- state ---------------------------------------------------------------
     var video by mutableStateOf<VideoInfo?>(null); private set
+    var videos by mutableStateOf<List<VideoInfo>>(emptyList()); private set
+    private val cameraCache = HashMap<Uri, Pair<CameraTelemetry?, String>>()
+    private val trims = HashMap<Uri, Pair<Long, Long>>()
+    private var manualFit = false
+    private var telemetryRevision = 0L
+    private var remoteJob: Job? = null
     var dataset by mutableStateOf<TelemetryDataset?>(null); private set
     /** GoPro GPMF telemetry embedded in the video (GPS, ISO, shutter, temperature, IMU). */
     var camera by mutableStateOf<CameraTelemetry?>(null); private set
@@ -222,35 +228,73 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
     var timeline by mutableStateOf<TelemetryTimeline?>(null); private set
 
     // ---- video -----------------------------------------------------------------
-    fun openVideo(uri: Uri) {
-        try {
-            ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        } catch (_: SecurityException) {
-            // Not a persistable document (e.g. shared via SEND); fine for this session.
-        }
+    fun openVideo(uri: Uri) = openVideos(listOf(uri))
+
+    /** A project owns multiple source MP4s, but each retains its own GPMF clock and trim. */
+    fun openVideos(uris: List<Uri>, append: Boolean = false) {
+        if (uris.isEmpty() || busy || exporting) return
+        busy = true
         viewModelScope.launch {
-            busy = true
             try {
-                val info = withContext(Dispatchers.IO) { VideoInfo.probe(ctx, uri) }
-                val (cameraData, diagnostic) = withContext(Dispatchers.IO) { readCameraTelemetry(uri) }
-                camera = cameraData
-                cameraStatus = diagnostic
-                video = info
-                clipStartMs = 0
-                clipEndMs = info.durationMs
-                exportResult = null
-                player.setMediaItem(MediaItem.fromUri(uri))
-                player.prepare()
-                rebuildTimeline()
-                status = "Wczytano film ${info.name} (${info.displayWidth}×${info.displayHeight})." +
-                    (camera?.let { " " + describeCamera(it) } ?: "")
+                val infos = withContext(Dispatchers.IO) {
+                    uris.distinct().mapNotNull { uri ->
+                        try {
+                            runCatching { ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+                            VideoInfo.probe(ctx, uri).takeIf { it.durationMs > 0L }
+                        } catch (e: Exception) {
+                            Log.w("SportCamHUD", "Nie udało się otworzyć $uri", e)
+                            null
+                        }
+                    }
+                }
+                if (infos.isEmpty()) { status = "Nie udało się otworzyć żadnego filmu."; return@launch }
+                if (!append) {
+                    cameraCache.clear()
+                    trims.clear()
+                    if (!manualFit) clearTelemetry()
+                } else video?.let { trims[it.uri] = clipStartMs to clipEndMs }
+                videos = ((if (append) videos else emptyList()) + infos)
+                    .distinctBy { it.uri }
+                    .sortedWith(compareBy<VideoInfo> { it.creationTime ?: Long.MAX_VALUE }.thenBy { it.name })
+                activateVideo(if (append) video?.takeIf { it in videos } ?: videos.first() else videos.first())
+                status = "Wczytano ${videos.size} filmów; aktywny: ${video?.name}."
+                if (infos.size < uris.distinct().size) status += " Nie wszystkie pliki udało się odczytać."
             } catch (e: Exception) {
                 status = "Nie udało się otworzyć filmu: ${e.message}"
-                return@launch
-            } finally {
-                busy = false
-            }
+            } finally { busy = false }
             if (dataset == null && autoGarmin && garminConnected) fetchFromGarmin()
+        }
+    }
+
+    private suspend fun activateVideo(info: VideoInfo) {
+        val (cameraData, diagnostic) = cameraCache[info.uri] ?: withContext(Dispatchers.IO) {
+            readCameraTelemetry(info.uri)
+        }.also { cameraCache[info.uri] = it }
+        player.pause()
+        camera = cameraData
+        cameraStatus = diagnostic
+        video = info
+        val trim = trims[info.uri]
+        clipStartMs = trim?.first ?: 0L
+        clipEndMs = trim?.second ?: info.durationMs
+        exportResult = null
+        player.setMediaItem(MediaItem.fromUri(info.uri))
+        player.prepare()
+        previewCompositor.invalidate()
+        rebuildTimeline()
+    }
+
+    fun selectVideo(info: VideoInfo) {
+        if (busy || exporting || info == video || info !in videos) return
+        video?.let { trims[it.uri] = clipStartMs to clipEndMs }
+        busy = true
+        viewModelScope.launch {
+            try {
+                activateVideo(info)
+                status = "Wybrano ${info.name}."
+            } catch (e: Exception) {
+                status = "Błąd otwierania filmu: ${e.message}"
+            } finally { busy = false }
         }
     }
 
@@ -292,24 +336,31 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---- telemetry -------------------------------------------------------------
     fun openFit(uri: Uri) {
+        if (exporting || (busy && remoteJob?.isActive != true)) return
+        // Explicit local FIT always wins over a pending Garmin response.
+        val revision = ++telemetryRevision
+        remoteJob?.cancel()
+        remoteJob = null
+        busy = true
         viewModelScope.launch {
-            busy = true
             try {
                 val bytes = withContext(Dispatchers.IO) {
                     ctx.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: error("Brak dostępu do pliku")
                 }
                 val name = uri.lastPathSegment?.substringAfterLast('/') ?: "aktywność.fit"
-                loadFitBytes(bytes, name)
+                loadFitBytes(bytes, name, revision, local = true)
             } catch (e: Exception) {
                 status = "Nie udało się wczytać pliku FIT: ${e.message}"
             } finally {
-                busy = false
+                if (revision == telemetryRevision) busy = false
             }
         }
     }
 
-    private suspend fun loadFitBytes(bytes: ByteArray, name: String) {
+    private suspend fun loadFitBytes(bytes: ByteArray, name: String, revision: Long, local: Boolean) {
         val (ds, summary) = withContext(Dispatchers.Default) { FitReader.read(bytes) to FitReader.summary(bytes) }
+        if (revision != telemetryRevision) return
+        manualFit = local
         dataset = ds
         fitSummary = summary
         telemetryName = name
@@ -320,6 +371,10 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearTelemetry() {
+        telemetryRevision++
+        remoteJob?.cancel()
+        remoteJob = null
+        manualFit = false
         dataset = null
         fitSummary = null
         telemetryName = null
@@ -432,13 +487,19 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Finds the activity recorded during the video and downloads its FIT. */
     fun fetchFromGarmin() {
+        if (busy || exporting) return
+        if (manualFit) {
+            status = "Ręczny FIT ma pierwszeństwo. Usuń go, aby pobrać aktywność z Garmin Connect."
+            return
+        }
         val v = video ?: run { status = "Najpierw wybierz film."; return }
         val start = videoStartUtc ?: run {
             status = "Film nie ma zapisanej daty nagrania — wskaż plik FIT ręcznie."
             return
         }
-        viewModelScope.launch {
-            busy = true
+        val revision = ++telemetryRevision
+        busy = true
+        remoteJob = viewModelScope.launch {
             try {
                 val resolver = RemoteActivityResolver(garmin, remoteCache)
                 val file = withContext(Dispatchers.IO) {
@@ -446,18 +507,20 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
                         videoKey = v.cacheKey,
                         videoStart = start,
                         videoEnd = start + v.durationMs,
-                        onStatus = { _, msg -> viewModelScope.launch(Dispatchers.Main) { status = msg } },
+                        onStatus = { _, msg -> viewModelScope.launch(Dispatchers.Main) { if (revision == telemetryRevision) status = msg } },
                         select = { ranked -> withContext(Dispatchers.Main) { askForActivity(ranked) } },
                     )
                 }
                 if (file != null) {
                     val bytes = withContext(Dispatchers.IO) { file.readBytes() }
-                    loadFitBytes(bytes, "Garmin Connect ${file.nameWithoutExtension}")
+                    if (video?.uri == v.uri) loadFitBytes(bytes, "Garmin Connect ${file.nameWithoutExtension}", revision, local = false)
                 }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                status = "Garmin Connect: ${e.message}"
+                if (revision == telemetryRevision) status = "Garmin Connect: ${e.message}"
             } finally {
-                busy = false
+                if (revision == telemetryRevision) { busy = false; remoteJob = null }
             }
         }
     }
@@ -591,7 +654,7 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
 
     fun startExport() {
         val v = video ?: return
-        if (exporting) return
+        if (exporting || busy) return
         val (requestedW, requestedH) = exportSize(v)
         val codec = selectedCodec
         try {
@@ -669,7 +732,7 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
      */
     fun startBenchmark() {
         val v = video ?: return
-        if (exporting) return
+        if (exporting || busy) return
         val codec = selectedCodec
         val (outW, outH) = exportSize(v)
         try {
