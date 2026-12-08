@@ -56,7 +56,9 @@ fun ExportTab(vm: HudViewModel) {
             )
         }
 
-        Text("Fragment filmu: ${formatMs(vm.clipStartMs)} – ${formatMs(vm.clipEndMs)}")
+        Text("Projekt: ${vm.videos.size} MP4 → jeden film · ${formatMs(vm.projectExportDurationMs)}")
+        Text("Fragment aktywnego klipu (${v.name}): ${formatMs(vm.clipStartMs)} – ${formatMs(vm.clipEndMs)}")
+        if (vm.videos.size > 1) Text("Zakres dotyczy aktywnego klipu. Pozostałe klipy zostaną dołączone w kolejności z Projektu.", style = MaterialTheme.typography.bodySmall)
         RangeSlider(
             value = vm.clipStartMs.toFloat()..vm.clipEndMs.toFloat().coerceAtLeast(vm.clipStartMs.toFloat()),
             onValueChange = { r ->
@@ -77,7 +79,7 @@ fun ExportTab(vm: HudViewModel) {
                 )
             }
         }
-        val (outW, outH) = vm.exportSize(v)
+        val (outW, outH) = vm.exportSize(vm.projectOutputVideo ?: v)
         val encoders = remember(outW, outH) { DeviceVideoCodecs.availability(outW, outH) }
         val selected = encoders.first { it.codec == vm.selectedCodec }
         Text("Kodek wideo (MP4)")
@@ -134,9 +136,9 @@ fun ExportTab(vm: HudViewModel) {
                 val needsPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
                     ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
                 if (needsPermission) askStorage.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE) else vm.startExport()
-            }, enabled = selected.enabled) { Text("Renderuj film z nakładką") }
-            OutlinedButton(onClick = vm::startBenchmark, enabled = selected.enabled) {
-                Text("Benchmark: 3 × 12 s")
+            }, enabled = selected.enabled && !vm.busy) { Text(if (vm.videos.size > 1) "Połącz i renderuj jeden film z HUD" else "Renderuj film z nakładką") }
+            OutlinedButton(onClick = vm::startBenchmark, enabled = !vm.busy) {
+                Text("Benchmark aktywnego klipu: 3 × 12 s")
             }
             Text(
                 "Trzy identyczne fragmenty: sam kodek (bez HUD), pusta nakładka GL, " +
