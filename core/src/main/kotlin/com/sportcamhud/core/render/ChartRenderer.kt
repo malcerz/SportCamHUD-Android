@@ -89,20 +89,32 @@ object ChartRenderer {
         fun px(t: Long) = plotL + ((t - hist.t0) / span).toFloat() * (plotR - plotL)
         fun py(v: Double) = plotB - ((v - hist.lo) / range).toFloat() * (plotB - plotT)
         val n = hist.times.size
-        if (n >= 2) {
-            val xs = FloatArray(n) { px(hist.times[it]) }
-            val ys = FloatArray(n) { py(hist.values[it]) }
-            val fillAlpha = cfg.int("fill_alpha", 40)
-            if (fillAlpha > 0) {
-                val fx = FloatArray(n + 2)
-                val fy = FloatArray(n + 2)
-                for (i in 0 until n) { fx[i] = xs[i]; fy[i] = ys[i] }
-                fx[n] = xs[n - 1]; fy[n] = plotB
-                fx[n + 1] = xs[0]; fy[n + 1] = plotB
-                val fillBase = Colors.parse(cfg.string("fill_color", "")) ?: lineColor
-                c.fillPolygon(fx, fy, n + 2, Colors.withAlpha(fillBase, fillAlpha))
+        // Never paint a flat line across a recording gap. Split the chart into
+        // contiguous runs, including their filled areas, on the actual sample clock.
+        val gapLimit = max(Series.DEFAULT_MAX_GAP_MS, ((hist.t1 - hist.t0) / buckets) * 2)
+        var first = 0
+        while (first < n) {
+            var end = first + 1
+            while (end < n && hist.times[end] - hist.times[end - 1] <= gapLimit) end++
+            val count = end - first
+            if (count >= 2) {
+                val xs = FloatArray(count) { px(hist.times[first + it]) }
+                val ys = FloatArray(count) { py(hist.values[first + it]) }
+                val fillAlpha = cfg.int("fill_alpha", 40)
+                if (fillAlpha > 0) {
+                    val fx = FloatArray(count + 2)
+                    val fy = FloatArray(count + 2)
+                    for (i in 0 until count) { fx[i] = xs[i]; fy[i] = ys[i] }
+                    fx[count] = xs[count - 1]; fy[count] = plotB
+                    fx[count + 1] = xs[0]; fy[count + 1] = plotB
+                    val fillBase = Colors.parse(cfg.string("fill_color", "")) ?: lineColor
+                    c.fillPolygon(fx, fy, count + 2, Colors.withAlpha(fillBase, fillAlpha))
+                }
+                c.polyline(xs, ys, count, lineColor, max(1f, cfg.float("line_width", cfg.float("thickness", 2f)) * max(1f, ctx.scale1080)))
+            } else {
+                c.fillCircle(px(hist.times[first]), py(hist.values[first]), max(1f, ctx.scale1080), lineColor)
             }
-            c.polyline(xs, ys, n, lineColor, max(1f, cfg.float("line_width", cfg.float("thickness", 2f)) * max(1f, ctx.scale1080)))
+            first = end
         }
 
         if (showY) {
@@ -148,12 +160,13 @@ object ChartRenderer {
             val bEnd = from + ((b + 1) * step).toLong()
             var sum = 0.0
             var cnt = 0
+            var lastSampleTime = from
             while (i < s.size && s.times[i] <= bEnd) {
-                if (s.times[i] >= from) { sum += s.values[i]; cnt++ }
+                if (s.times[i] >= from) { sum += s.values[i]; cnt++; lastSampleTime = s.times[i] }
                 i++
             }
             if (cnt > 0) {
-                tOut += from + ((b + 0.5) * step).toLong()
+                tOut += lastSampleTime
                 vOut += convert(sum / cnt)
             }
         }
