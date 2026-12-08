@@ -79,7 +79,7 @@ fun ExportTab(vm: HudViewModel) {
                 )
             }
         }
-        val (outW, outH) = vm.exportSize(vm.videos.firstOrNull() ?: v)
+        val (outW, outH) = vm.exportSize(vm.projectOutputVideo ?: v)
         val encoders = remember(outW, outH) { DeviceVideoCodecs.availability(outW, outH) }
         val selected = encoders.first { it.codec == vm.selectedCodec }
         Text("Kodek wideo (MP4)")
@@ -137,7 +137,7 @@ fun ExportTab(vm: HudViewModel) {
                     ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
                 if (needsPermission) askStorage.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE) else vm.startExport()
             }, enabled = selected.enabled && !vm.busy) { Text(if (vm.videos.size > 1) "Połącz i renderuj jeden film z HUD" else "Renderuj film z nakładką") }
-            OutlinedButton(onClick = vm::startBenchmark, enabled = selected.enabled) {
+            OutlinedButton(onClick = vm::startBenchmark, enabled = !vm.busy) {
                 Text("Benchmark aktywnego klipu: 3 × 12 s")
             }
             Text(
