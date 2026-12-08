@@ -5,8 +5,9 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
-import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -33,6 +34,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.clipToBounds
+import android.view.LayoutInflater
+import com.sportcamhud.app.R
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.nativeCanvas
@@ -83,49 +89,66 @@ fun PreviewPane(
     val vh = v.displayHeight
     val holder = remember(vw, vh) { arrayOfNulls<AndroidHudCanvas>(1) }
 
-    // Selecting a widget does not open a modal: touch its image, then drag it
-    // directly. Touch coordinates are mapped from the *video box* to the
-    // original video resolution; black letterbox margins never count as pixels.
-    // One gesture recognizer handles both short taps and drags. Separate
-    // detectTapGestures/detectDragGestures modifiers consume one another's
-    // initial pointer down and make dragging appear broken on some devices.
-    val editGestures = if (editMode) Modifier.pointerInput(vw, vh) {
+    var zoom by remember(v.uri, editMode, fullscreen) { mutableStateOf(1f) }
+    var pan by remember(v.uri, editMode, fullscreen) { mutableStateOf(Offset.Zero) }
+    // Gesture coordinates stay in the unscaled viewport. Inverse-transform touches
+    // before hit testing; both the actual video and HUD share the same visual transform.
+    val editGestures = if (editMode) Modifier.pointerInput(v.uri, vw, vh, fullscreen) {
+        fun clampPan(value: Offset, z: Float) = Offset(
+            value.x.coerceIn(size.width * (1f - z), 0f),
+            value.y.coerceIn(size.height * (1f - z), 0f),
+        )
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
-            val hit = IndicatorPlacement.hitTest(
-                vm.layout, vw, vh,
-                down.position.x * vw / size.width, down.position.y * vh / size.height,
-                24f * vw / size.width,
-            )
-            fun moveBy(dx: Float, dy: Float) {
-                val key = hit ?: return
-                val cfg = vm.layout.indicators[key] ?: return
-                val (x, y) = IndicatorPlacement.clampPosition(
-                    cfg, vw, vh,
-                    cfg.x + dx / size.width * 100.0,
-                    cfg.y + dy / size.height * 100.0,
-                )
-                vm.updateIndicator(cfg.withAll(mapOf("x" to x, "y" to y)), persist = false)
-            }
-            val slop = awaitTouchSlopOrCancellation(down.id) { change, overSlop ->
-                if (hit != null) {
-                    change.consume()
-                    vm.selectedKey = hit
-                    vm.player.pause()
-                    moveBy(overSlop.x, overSlop.y)
-                }
-            }
-            if (slop == null) {
-                // Short tap: select a widget without opening the properties dialog.
-                vm.selectedKey = hit
-            } else if (hit != null) {
-                drag(slop.id) { change ->
+            val pos = (down.position - pan) / zoom
+            val hit = IndicatorPlacement.hitTest(vm.layout, vw, vh,
+                pos.x * vw / size.width, pos.y * vh / size.height,
+                24f * vw / size.width / zoom)
+            var pinching = false
+            var moved = false
+            var changedWidget = false
+            var accumulated = Offset.Zero
+            down.consume()
+            do {
+                val event = awaitPointerEvent()
+                val active = event.changes.count { it.pressed }
+                if (active >= 2) {
+                    pinching = true
+                    val old = zoom
+                    val next = (old * event.calculateZoom()).coerceIn(1f, 4f)
+                    val center = event.calculateCentroid(useCurrent = false)
+                    if (center.x.isFinite() && center.y.isFinite()) {
+                        pan = clampPan(center + event.calculatePan() - (center - pan) * (next / old), next)
+                        zoom = next
+                    }
+                    event.changes.forEach { it.consume() }
+                } else if (!pinching && active == 1) {
+                    val change = event.changes.first { it.pressed }
                     val delta = change.positionChange()
+                    accumulated += delta
+                    val motion = if (!moved && accumulated.getDistance() >= viewConfiguration.touchSlop) {
+                        moved = true
+                        accumulated
+                    } else if (moved) delta else Offset.Zero
+                    if (moved) {
+                        val cfg = hit?.let { vm.layout.indicators[it] }
+                        if (cfg != null) {
+                            vm.selectedKey = hit
+                            vm.player.pause()
+                            val (x, y) = IndicatorPlacement.clampPosition(cfg, vw, vh,
+                                cfg.x + motion.x / zoom / size.width * 100.0,
+                                cfg.y + motion.y / zoom / size.height * 100.0)
+                            vm.updateIndicator(cfg.withAll(mapOf("x" to x, "y" to y)), persist = false)
+                            changedWidget = true
+                        } else if (zoom > 1f) {
+                            pan = clampPan(pan + motion, zoom)
+                        }
+                    }
                     change.consume()
-                    moveBy(delta.x, delta.y)
                 }
-                vm.persistNow()
-            }
+            } while (event.changes.any { it.pressed })
+            if (!pinching && !moved) vm.selectedKey = hit
+            if (changedWidget) vm.persistNow()
         }
     } else Modifier
 
@@ -140,11 +163,18 @@ fun PreviewPane(
         val videoModifier = if (fullscreen)
             Modifier.aspectRatio(vw.toFloat() / vh, matchHeightConstraintsFirst = true)
         else Modifier.heightIn(max = 420.dp).aspectRatio(vw.toFloat() / vh)
-        Box(videoModifier) {
+        Box(videoModifier.clipToBounds().then(editGestures)) {
+            Box(Modifier.fillMaxSize().graphicsLayer {
+                scaleX = zoom
+                scaleY = zoom
+                translationX = pan.x
+                translationY = pan.y
+                transformOrigin = TransformOrigin(0f, 0f)
+            }) {
             AndroidView(
                 modifier = Modifier.fillMaxSize(),
                 factory = { ctx ->
-                    PlayerView(ctx).apply {
+                    (LayoutInflater.from(ctx).inflate(R.layout.hud_preview_player, null) as PlayerView).apply {
                         useController = false
                         resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                         player = vm.player
@@ -152,7 +182,7 @@ fun PreviewPane(
                 },
             )
             val selected = vm.selectedKey
-            Canvas(Modifier.fillMaxSize().then(editGestures)) {
+            Canvas(Modifier.fillMaxSize()) {
                 if (tilesVersion < 0) return@Canvas // reading it redraws when map tiles arrive
                 val layout = vm.layout
                 drawIntoCanvas { c ->
@@ -182,6 +212,13 @@ fun PreviewPane(
                     drawCircle(Color(0xFF159FA5), radius = 13f, center = p, style = Stroke(width = 3f))
                     drawCircle(Color(0xFF159FA5), radius = 3f, center = p)
                 }
+            }
+            }
+        }
+        if (editMode && zoom > 1f) {
+            TextButton(onClick = { zoom = 1f; pan = Offset.Zero },
+                modifier = Modifier.align(Alignment.BottomEnd)) {
+                Text("1×  Reset zoom", color = Color.White)
             }
         }
         if (editMode && !fullscreen && onFullScreenEdit != null) {
