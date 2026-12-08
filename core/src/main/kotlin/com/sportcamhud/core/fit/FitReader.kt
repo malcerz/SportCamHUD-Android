@@ -143,7 +143,7 @@ object FitReader {
                 val d = DeviceInfoMesg(mesg)
                 val ts = d.timestamp?.timestamp ?: return
                 // Device index 0 is the recording device (the "creator").
-                if ((d.deviceIndex ?: 0).toInt() == 0) {
+                if (d.deviceIndex?.toInt() == 0) {
                     d.batteryLevel?.let { raw.add(Fields.BATTERY, fitTimeToMs(ts), it.toDouble()) }
                 }
             }
@@ -193,6 +193,11 @@ object FitReader {
         val fields = LinkedHashMap<String, Series>()
         val info = HashMap(Fields.INFO)
         for ((key, samples) in raw.streams) fields[key] = Series.of(samples)
+
+        // Prefer explicit battery telemetry from the FIT record/developer stream over device_info.
+        listOf("fit_garmin_battery_percent", "fit_dev_garmin_battery_percent").firstNotNullOfOrNull { key ->
+            fields[key]?.takeIf { !it.isEmpty() && it.values.all { v -> v in 0.0..100.0 } }
+        }?.let { fields[Fields.BATTERY] = it }
 
         val track = raw.track.sortedBy { it.time }
 
