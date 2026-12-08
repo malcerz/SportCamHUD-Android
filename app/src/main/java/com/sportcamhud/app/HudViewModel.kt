@@ -697,7 +697,7 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
         val resumeAt = player.currentPosition
         player.stop()
         val snapshot = layout
-        val tl = timeline
+        val tl = timeline?.forClip(start, end)
         CrashLog.exportStarted()
         CrashLog.step("Benchmark: 3 x ${end - start} ms, ${outW}x$outH, ${codec.label}")
         exportJob = viewModelScope.launch {
