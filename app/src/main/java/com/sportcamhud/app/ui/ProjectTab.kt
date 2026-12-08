@@ -57,7 +57,7 @@ fun ProjectTab(vm: HudViewModel) {
         if (vm.videos.isNotEmpty()) {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp)) {
-                    Text("Pliki projektu: ${vm.videos.size}", style = MaterialTheme.typography.titleMedium)
+                    Text("Film połączony: ${vm.videos.size} MP4 · ${formatMs(vm.projectDurationMs)}", style = MaterialTheme.typography.titleMedium)
                     vm.videos.forEachIndexed { index, item ->
                         OutlinedButton(
                             onClick = { vm.selectVideo(item) },
@@ -67,7 +67,7 @@ fun ProjectTab(vm: HudViewModel) {
                             Text("${if (vm.video == item) "▶ " else ""}${index + 1}. ${item.name} · ${formatMs(item.durationMs)}")
                         }
                     }
-                    Text("Wspólny FIT i układ HUD. Każdy MP4 ma własny czas, GPMF i fragment eksportu.",
+                    Text("Klipy odtwarzają się kolejno na wspólnej osi czasu. Eksport łączy wszystkie wybrane fragmenty w jeden MP4. Dotknij pozycji, aby przejść do jej początku.",
                         style = MaterialTheme.typography.bodySmall)
                 }
             }
