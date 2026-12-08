@@ -143,12 +143,8 @@ class TelemetryDataset(
                 }
                 if (to > from && to in series.start..series.end)
                     valueAt(key, to)?.let { samples.add(to to it) }
-                val sliced = Series.of(samples)
-                // Distance displayed for this clip starts at zero, not at the beginning of FIT.
-                if (key == Fields.DISTANCE && !sliced.isEmpty()) {
-                    val base = sliced.values.first()
-                    sliced.mapValues { (it - base).coerceAtLeast(0.0) }
-                } else sliced
+                // Keep absolute activity distance, as in Windows. Only crop the samples.
+                Series.of(samples)
             }
         }
         val points = ArrayList<GpsPoint>()
