@@ -75,12 +75,14 @@ fun PreviewPane(
     }
     var position by remember { mutableLongStateOf(0L) }
     var playing by remember { mutableStateOf(false) }
+    var projectPosition by remember { mutableLongStateOf(0L) }
     val tilesVersion by vm.tiles.version.collectAsState()
 
     LaunchedEffect(vm.player) {
         while (true) {
             withFrameMillis { }
             position = vm.player.currentPosition
+            projectPosition = vm.projectPositionMs
             playing = vm.player.isPlaying
         }
     }
@@ -233,11 +235,12 @@ fun PreviewPane(
                 Text(if (playing) "⏸" else "▶")
             }
             Slider(
-                value = if (v.durationMs > 0) position.toFloat() / v.durationMs else 0f,
-                onValueChange = { vm.player.seekTo((it * v.durationMs).toLong()) },
+                value = if (vm.projectDurationMs > 0) (projectPosition.toFloat() / vm.projectDurationMs).coerceIn(0f, 1f) else 0f,
+                onValueChange = { vm.seekProject((it * vm.projectDurationMs).toLong()) },
+                enabled = !vm.busy && !vm.exporting,
                 modifier = Modifier.weight(1f),
             )
-            Text(formatMs(position) + " / " + formatMs(v.durationMs), style = MaterialTheme.typography.bodySmall)
+            Text(formatMs(projectPosition) + " / " + formatMs(vm.projectDurationMs), style = MaterialTheme.typography.bodySmall)
         }
     }
 }
