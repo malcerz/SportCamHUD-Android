@@ -22,6 +22,9 @@ class FrameData(
     /** Position in the video (ms); camera (GPMF) streams are keyed by it. */
     val videoPositionMs: Long = time - videoStart,
     val camera: CameraTelemetry? = null,
+    /** Bounds of the selected clip, in the same absolute clock as FIT. */
+    val clipStart: Long = videoStart,
+    val clipEnd: Long = videoEnd,
 ) {
     /** True when the field has data from the activity file or from the camera. */
     fun has(field: String): Boolean = dataset?.has(field) == true || camera?.has(field) == true
@@ -40,9 +43,21 @@ class TelemetryTimeline(
     private val zone: ZoneId = ZoneId.systemDefault(),
     /** GoPro telemetry of this video (never shifted by sync offsets). */
     val camera: CameraTelemetry? = null,
+    private val clipStartMs: Long? = null,
+    private val clipEndMs: Long? = null,
 ) {
     private val dateFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd")
     private val timeFmt = DateTimeFormatter.ofPattern("HH:mm:ss")
+
+    /** Keep the original video/GPMF clock; only the render data is restricted. */
+    fun forClip(startMs: Long, endMs: Long): TelemetryTimeline {
+        val from = startMs.coerceIn(0L, videoDurationMs)
+        val to = endMs.coerceIn(from, videoDurationMs)
+        return TelemetryTimeline(
+            dataset?.forClip(videoStart + from, videoStart + to),
+            videoStart, videoDurationMs, zone, camera, from, to,
+        )
+    }
 
     fun frameAt(videoPositionMs: Long): FrameData {
         val t = videoStart + videoPositionMs
@@ -55,7 +70,11 @@ class TelemetryTimeline(
         val local = Instant.ofEpochMilli(t).atZone(displayZone)
 
         // Elapsed: active (timer running) time since the activity start; video time otherwise.
-        val elapsed = ds?.activeTime?.activeSecondsAt(t)?.takeIf { it >= 0 } ?: (videoPositionMs / 1000.0)
+        val originMs = clipStartMs ?: 0L
+        val elapsed = ds?.activeTime?.let { active ->
+            val seconds = active.activeSecondsAt(t)
+            if (clipStartMs == null) seconds else seconds - active.activeSecondsAt(videoStart + originMs)
+        }?.coerceAtLeast(0.0) ?: ((videoPositionMs - originMs).coerceAtLeast(0L) / 1000.0)
         val avg = averageSpeed(ds, t, elapsed)
         return FrameData(
             time = t,
@@ -69,6 +88,8 @@ class TelemetryTimeline(
             videoEnd = videoStart + videoDurationMs,
             videoPositionMs = videoPositionMs,
             camera = camera,
+            clipStart = videoStart + (clipStartMs ?: 0L),
+            clipEnd = videoStart + (clipEndMs ?: videoDurationMs),
         )
     }
 

@@ -207,7 +207,7 @@ object BarRenderer {
         val c = ctx.canvas
         val scale = ctx.scale1080
         val (lo, hi) = range
-        val heightPx = max(80 * scale, ctx.s(cfg.double("size", 15.0), ctx.height))
+        val heightPx = IndicatorPlacement.verticalRulerLength(cfg, ctx.width, ctx.height)
         val fs = ctx.fontSize(cfg)
         val stroke = max(1f, ctx.outline)
         val textColor = Colors.parse(cfg.string("text_color", "#F4F4F4")) ?: Colors.WHITE
@@ -240,15 +240,16 @@ object BarRenderer {
             shadowLine(c, cx - majorLen * 1.3f, y0, cx + majorLen * 0.5f, y0, tickColor, 2f * max(1f, scale))
         }
         if (cfg.bool("show_range_labels", true)) {
-            val rs = TextStyle(fs * 0.82f, dimText, stroke, Colors.argb(230, 0, 0, 0))
+            val rs = TextStyle(max(4f, fs * cfg.float("range_font_scale", 0.82f)), dimText, stroke, Colors.argb(230, 0, 0, 0))
             val dec = rangeDecimals(cfg, lo, hi)
+            fun rangeText(v: Double) = if (cfg.bool("range_units", true)) "${fmt(v, dec)} $unit".trim() else fmt(v, dec)
             // On the left edge, place labels inside the picture instead of
             // drawing them into the cropped/letterboxed region.
             val leftEdge = cx < ctx.width * 0.12f
             val labelX = if (leftEdge) cx + majorLen + 4 * scale else cx - majorLen - 4 * scale
             val align = if (leftEdge) HAlign.LEFT else HAlign.RIGHT
-            c.text("${fmt(hi, dec)}$unit", labelX, top, rs, align, VAlign.MIDDLE)
-            c.text("${fmt(lo, dec)}$unit", labelX, bottom, rs, align, VAlign.MIDDLE)
+            if (cfg.bool("show_max", true)) c.text(rangeText(hi), labelX, top, rs, align, VAlign.MIDDLE)
+            if (cfg.bool("show_min", true)) c.text(rangeText(lo), labelX, bottom, rs, align, VAlign.MIDDLE)
         }
         if (value != null) {
             val frac = if (hi != lo) ((value - lo) / (hi - lo)).coerceIn(0.0, 1.0).toFloat() else 0f
@@ -262,7 +263,18 @@ object BarRenderer {
             val rightEdge = cx > ctx.width * 0.82f
             val valueX = if (rightEdge) cx - markerR - 8 * scale else cx + markerR + 8 * scale
             val align = if (rightEdge) HAlign.RIGHT else HAlign.LEFT
-            c.text(txt, valueX, my, TextStyle(fs, textColor, stroke, Colors.argb(230, 0, 0, 0)), align, VAlign.MIDDLE)
+            if (cfg.bool("show_value", true)) {
+                val valueFs = max(4f, fs * cfg.float("value_font_scale", 1f))
+                val textStyle = TextStyle(valueFs, textColor, stroke, Colors.argb(230, 0, 0, 0))
+                val position = cfg.string("value_position", "moving").lowercase()
+                if (position == "top" || position == "bottom") {
+                    val halfText = minOf(c.textWidth(txt, valueFs) / 2f + stroke + 2 * scale, ctx.width / 2f)
+                    val x = cx.coerceIn(halfText, ctx.width - halfText)
+                    val y = if (position == "top") top - 8 * scale - (if (ttl.isNotEmpty()) fs + 6 * scale else 0f)
+                        else bottom + 8 * scale
+                    c.text(txt, x, y, textStyle, HAlign.CENTER, if (position == "top") VAlign.BOTTOM else VAlign.TOP)
+                } else c.text(txt, valueX, my, textStyle, align, VAlign.MIDDLE)
+            }
         }
     }
 

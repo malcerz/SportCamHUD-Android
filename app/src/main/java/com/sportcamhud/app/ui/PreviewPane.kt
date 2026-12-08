@@ -78,7 +78,7 @@ fun PreviewPane(
             playing = vm.player.isPlaying
         }
     }
-    val frame = remember(position, vm.timeline) { vm.frameAt(position) }
+    val frame = remember(position, vm.timeline, vm.clipStartMs, vm.clipEndMs) { vm.frameAt(position) }
     val vw = v.displayWidth
     val vh = v.displayHeight
     val holder = remember(vw, vh) { arrayOfNulls<AndroidHudCanvas>(1) }
