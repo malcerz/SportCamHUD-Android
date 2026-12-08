@@ -30,13 +30,19 @@ private val DATE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProjectTab(vm: HudViewModel) {
-    val pickVideo = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::openVideo) }
+    val pickVideo = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
+        vm.openVideos(it)
+    }
+    val addVideo = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
+        vm.openVideos(it, append = true)
+    }
     val pickFit = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::openFit) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { pickVideo.launch(arrayOf("video/*")) }) { Text("Wybierz film") }
-            OutlinedButton(onClick = { pickFit.launch(arrayOf("*/*")) }) { Text("Wczytaj plik FIT") }
+            Button(onClick = { pickVideo.launch(arrayOf("video/mp4")) }, enabled = !vm.busy && !vm.exporting) { Text("Wybierz filmy MP4") }
+            OutlinedButton(onClick = { addVideo.launch(arrayOf("video/mp4")) }, enabled = !vm.busy && !vm.exporting && vm.videos.isNotEmpty()) { Text("Dodaj MP4") }
+            OutlinedButton(onClick = { pickFit.launch(arrayOf("*/*")) }, enabled = !vm.exporting) { Text("Wczytaj plik FIT") }
             OutlinedButton(onClick = vm::fetchFromGarmin, enabled = vm.video != null && vm.garminConnected && !vm.busy) {
                 Text("Pobierz z Garmin Connect")
             }
@@ -46,6 +52,25 @@ fun ProjectTab(vm: HudViewModel) {
                 "Aby pobierać aktywności automatycznie, połącz konto w zakładce Ustawienia.",
                 style = MaterialTheme.typography.bodySmall,
             )
+        }
+
+        if (vm.videos.isNotEmpty()) {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    Text("Pliki projektu: ${vm.videos.size}", style = MaterialTheme.typography.titleMedium)
+                    vm.videos.forEachIndexed { index, item ->
+                        OutlinedButton(
+                            onClick = { vm.selectVideo(item) },
+                            enabled = !vm.busy && !vm.exporting && vm.video != item,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text("${if (vm.video == item) "▶ " else ""}${index + 1}. ${item.name} · ${formatMs(item.durationMs)}")
+                        }
+                    }
+                    Text("Wspólny FIT i układ HUD. Każdy MP4 ma własny czas, GPMF i fragment eksportu.",
+                        style = MaterialTheme.typography.bodySmall)
+                }
+            }
         }
 
         vm.video?.let { v ->
@@ -79,6 +104,14 @@ fun ProjectTab(vm: HudViewModel) {
                 Column(Modifier.padding(12.dp)) {
                     Text("Telemetria", style = MaterialTheme.typography.titleMedium)
                     Text(vm.telemetryName ?: "")
+                    val fields = vm.dataset
+                    val keys = listOf("heart_rate" to "Tętno", "cadence" to "Kadencja", "atemp" to "Temperatura")
+                    for ((key, label) in keys) {
+                        fields?.get(key)?.let { series ->
+                            Text("$label: ${"%.0f".format(series.minValue())}–${"%.0f".format(series.maxValue())} (${series.size} próbek)",
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
                     Text("Sport: ${s.sport ?: "—"}, rekordów: ${s.recordCount}, GPS: ${if (s.hasGps) "tak" else "nie"}")
                     Text("Start (UTC): " + DATE_TIME.format(Instant.ofEpochMilli(s.start).atOffset(ZoneOffset.UTC)))
                     s.totalDistanceM?.let { Text("Dystans: %.2f km".format(it / 1000)) }
@@ -86,7 +119,7 @@ fun ProjectTab(vm: HudViewModel) {
                         "Dane: " + s.availableFields.sorted().joinToString(", ") { vm.dataset?.info(it)?.label ?: it },
                         style = MaterialTheme.typography.bodySmall,
                     )
-                    OutlinedButton(onClick = vm::clearTelemetry, modifier = Modifier.padding(top = 8.dp)) { Text("Usuń telemetrię") }
+                    OutlinedButton(onClick = vm::clearTelemetry, enabled = !vm.busy && !vm.exporting, modifier = Modifier.padding(top = 8.dp)) { Text("Usuń telemetrię") }
                 }
             }
             SyncCard(vm)
