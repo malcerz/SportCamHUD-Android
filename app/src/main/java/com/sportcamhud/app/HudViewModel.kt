@@ -366,7 +366,30 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
         timeline = TelemetryTimeline(effective, videoStart, v?.durationMs ?: (ds.end!! - ds.start!!), camera = cam)
     }
 
-    fun frameAt(positionMs: Long): FrameData? = timeline?.frameAt(positionMs)
+    private var scopedSource: TelemetryTimeline? = null
+    private var scopedTimeline: TelemetryTimeline? = null
+    private var scopedStart = -1L
+    private var scopedEnd = -1L
+
+    private fun scopedPreviewTimeline(): TelemetryTimeline? {
+        val source = timeline ?: return null
+        val from = clipStartMs.coerceIn(0L, source.videoDurationMs)
+        val to = clipEndMs.takeIf { it > from }?.coerceAtMost(source.videoDurationMs)
+            ?: source.videoDurationMs
+        if (source !== scopedSource || from != scopedStart || to != scopedEnd) {
+            scopedTimeline = source.forClip(from, to)
+            scopedSource = source
+            scopedStart = from
+            scopedEnd = to
+            previewCompositor.invalidate()
+        }
+        return scopedTimeline
+    }
+
+    fun frameAt(positionMs: Long): FrameData? {
+        val scoped = scopedPreviewTimeline() ?: return null
+        return if (positionMs in scopedStart..scopedEnd) scoped.frameAt(positionMs) else null
+    }
 
     // ---- Garmin Connect ----------------------------------------------------------
     fun onGarminLoginFinished(ok: Boolean, message: String) {
@@ -586,9 +609,9 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
         val resumeAt = player.currentPosition
         player.stop()
         val exportLayout = layout
-        val tl = timeline
-        val clipStart = clipStartMs
+        val clipStart = clipStartMs.coerceIn(0L, v.durationMs)
         val clipEnd = clipEndMs.takeIf { it in (clipStart + 1) until v.durationMs }
+        val tl = timeline?.forClip(clipStart, clipEnd ?: v.durationMs)
         val (outW, outH) = exportSize(v)
         CrashLog.exportStarted()
         CrashLog.step("${v.name}: ${v.width}x${v.height} rot=${v.rotation}, ${v.durationMs} ms, ${v.sizeBytes / 1048576} MB; fragment $clipStart–${clipEnd ?: v.durationMs} ms; wynik ${outW}x$outH; kodek ${codec.label}")
