@@ -106,7 +106,7 @@ class HudCompositor(private val caches: RenderCaches = RenderCaches()) {
         val autoMin = auto || cfg.bool("auto_min", false)
         val autoMax = auto || cfg.bool("auto_max", false)
         if ((!autoMin && !autoMax) || field == null || ds == null) return explicit
-        val key = "${cfg.key}|$field|${ds.start}|${ds.end}|${cfg.props}"
+        val key = "${cfg.key}|$field|${ds.start}|${ds.end}|$autoMin|$autoMax|${explicit.first}|${explicit.second}"
         ctx.caches.ranges[key]?.let { return it }
         val s = ds[field] ?: return explicit
         val lo = convert(field, s.minValue())
