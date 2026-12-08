@@ -38,6 +38,16 @@ object IndicatorPlacement {
         return IndicatorBounds(left, top, left + pxSize, top + pxSize)
     }
 
+    /** Windows dispatcher uses size as a percentage of canvas WIDTH for bars,
+     * including vertical rulers, with a 200 px minimum at 1080p.
+     * Legacy sizes <= 1 are a multiplier on that minimum. */
+    fun verticalRulerLength(cfg: IndicatorConfig, w: Int, h: Int): Float {
+        val scale = min(w, h) / 1080f
+        val raw = cfg.double("size", 15.0)
+        val rulerScale = if (raw > 0.0 && raw <= 1.0) raw.toFloat() else 1f
+        return max(scale, max(200f * scale, (raw * w / 100.0).toFloat()) * rulerScale)
+    }
+
     /** Approximate on-screen footprint used ONLY by the touch editor. Renderers keep their geometry. */
     fun touchBounds(cfg: IndicatorConfig, w: Int, h: Int): IndicatorBounds {
         if (cfg.form == "map" || cfg.form == "static_map") return mapBounds(cfg, w, h)
@@ -54,8 +64,9 @@ object IndicatorPlacement {
             }
             "chart" -> { bw = w * size / 100f; bh = max(bw * 0.4f, fs * 3f) }
             "bar", "segment_bar" -> {
-                if (cfg.string("orientation", "horizontal").equals("vertical", true)) {
-                    bw = max(w * 0.07f, fs * 5); bh = h * size / 100f
+                if (cfg.string("orientation", "horizontal").equals("vertical", true) ||
+                    cfg.string("bar_style", "").lowercase() in setOf("slope", "grade", "vertical_slope")) {
+                    bw = max(w * 0.07f, fs * 5); bh = verticalRulerLength(cfg, w, h) + fs * 2
                 } else {
                     bw = w * size / 100f; bh = max(h * 0.09f, fs * 3)
                 }
