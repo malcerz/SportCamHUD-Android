@@ -37,9 +37,10 @@ object ChartRenderer {
         val scope = cfg.string("chart_time_scope", "activity")
         val now = frame.time
         val (from, to) = when (scope) {
-            "video" -> frame.videoStart to frame.videoEnd
-            "window" -> (now - (cfg.double("chart_window_s", 60.0) * 1000).toLong()) to now
-            else -> series.start to series.end
+            "window" -> max(frame.clipStart, now - (cfg.double("chart_window_s", 60.0) * 1000).toLong()) to min(now, frame.clipEnd)
+            // Windows presets use "activity"; Android exports one selected clip.
+            // Never stretch the chart across telemetry before or after that clip.
+            else -> frame.clipStart to frame.clipEnd
         }
         val buckets = max(16, (chartW / 2).toInt())
         val cacheKey = "${cfg.key}|$field|$scope|$from|$to|$buckets"
