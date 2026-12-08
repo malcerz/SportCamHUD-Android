@@ -24,6 +24,9 @@ import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
+import androidx.media3.transformer.DefaultEncoderFactory
+import androidx.media3.transformer.VideoEncoderSettings
+import com.sportcamhud.core.export.ExportNaming
 import androidx.media3.common.Effect
 import androidx.media3.effect.TextureOverlay
 import kotlinx.coroutines.Dispatchers
@@ -33,9 +36,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import java.util.concurrent.atomic.AtomicLong
@@ -167,11 +167,12 @@ class VideoExporter(private val context: Context) {
         outputName: String,
         plans: List<Plan>,
         codec: VideoCodec,
+        bitrateMbps: Int,
         log: (String) -> Unit,
         onProgress: (Int) -> Unit,
         onStats: (ExportStats) -> Unit,
     ): Uri = exportProject(listOf(Segment(input, clipStartMs, clipEndMs, overlayFactory)),
-        outputName, plans, codec, log, onProgress, onStats)
+        outputName, plans, codec, bitrateMbps, log, onProgress, onStats)
 
     /** One Transformer composition, one output encoder and one final MP4. */
     suspend fun exportProject(
@@ -179,6 +180,7 @@ class VideoExporter(private val context: Context) {
         outputName: String,
         plans: List<Plan>,
         codec: VideoCodec,
+        bitrateMbps: Int,
         log: (String) -> Unit,
         onProgress: (Int) -> Unit,
         onStats: (ExportStats) -> Unit,
@@ -194,7 +196,7 @@ class VideoExporter(private val context: Context) {
                 try {
                     // A failed Transformer may have released the previous overlay's GL texture.
                     // Give every attempt its own bitmap, compositor and GL lifetime.
-                    renderProject(segments, plan, codec,
+                    renderProject(segments, plan, codec, bitrateMbps,
                         BenchmarkMode.FULL_OVERLAY, benchmark = false, out, log, onProgress, onStats)
                     log("render OK: ${plan.label}")
                     errors.clear()
@@ -225,6 +227,7 @@ class VideoExporter(private val context: Context) {
         overlayFactory: (mode: BenchmarkMode, onFrame: () -> Unit) -> HudOverlay,
         plan: Plan,
         codec: VideoCodec,
+        bitrateMbps: Int,
         mode: BenchmarkMode,
         log: (String) -> Unit,
         onProgress: (Int) -> Unit,
@@ -232,7 +235,7 @@ class VideoExporter(private val context: Context) {
     ): BenchmarkResult {
         val temp = File(context.cacheDir, "bench_${SystemClock.elapsedRealtimeNanos()}_${mode.name}.mp4")
         return try {
-            val run = render(input, clipStartMs, clipEndMs, overlayFactory, plan, codec,
+            val run = render(input, clipStartMs, clipEndMs, overlayFactory, plan, codec, bitrateMbps,
                 mode, benchmark = true, temp, log, onProgress, onStats)
             val actualCodec = run.result.videoMimeType ?: "brak wideo"
             val encoded = run.result.videoConversionProcess == ExportResult.CONVERSION_PROCESS_TRANSCODED
@@ -260,6 +263,7 @@ class VideoExporter(private val context: Context) {
         overlayFactory: (mode: BenchmarkMode, onFrame: () -> Unit) -> HudOverlay,
         plan: Plan,
         codec: VideoCodec,
+        bitrateMbps: Int,
         mode: BenchmarkMode,
         benchmark: Boolean,
         out: File,
@@ -268,13 +272,14 @@ class VideoExporter(private val context: Context) {
         onStats: (ExportStats) -> Unit,
     ): RenderRun = renderProject(
         listOf(Segment(input, clipStartMs, clipEndMs, overlayFactory)),
-        plan, codec, mode, benchmark, out, log, onProgress, onStats,
+        plan, codec, bitrateMbps, mode, benchmark, out, log, onProgress, onStats,
     )
 
     private suspend fun renderProject(
         segments: List<Segment>,
         plan: Plan,
         codec: VideoCodec,
+        bitrateMbps: Int,
         mode: BenchmarkMode,
         benchmark: Boolean,
         out: File,
@@ -363,6 +368,11 @@ class VideoExporter(private val context: Context) {
                         // The requested codec is explicit. Media3 may fallback for encoder
                         // constraints; check the resulting MIME before accepting the export.
                         .setVideoMimeType(codec.mime)
+                        .setEncoderFactory(DefaultEncoderFactory.Builder(context)
+                            .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder()
+                                .setBitrate(ExportNaming.normalizeMbps(bitrateMbps) * 1_000_000)
+                                .build())
+                            .build())
                         .addListener(object : Transformer.Listener {
                             override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                                 if (cont.isActive) cont.resume(exportResult)
@@ -387,7 +397,7 @@ class VideoExporter(private val context: Context) {
                         .build()
                     transformer = t
                     cont.invokeOnCancellation { t.cancel() }
-                    log("Transformer.start")
+                    log("Transformer.start: docelowy bitrate $bitrateMbps Mbps (VBR)")
                     t.start(composition, out.absolutePath)
                 }
                 val elapsedMs = ((SystemClock.elapsedRealtimeNanos() - startedAtNs) / 1_000_000L).coerceAtLeast(1L)
@@ -419,9 +429,18 @@ class VideoExporter(private val context: Context) {
     }
 
     private fun saveToMovies(file: File, baseName: String): Uri {
-        val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
-        val name = "${baseName.substringBeforeLast('.')}_HUD_$stamp.mp4"
         val resolver = context.contentResolver
+        val directory = Environment.DIRECTORY_MOVIES + "/SportCamHUD"
+        @Suppress("DEPRECATION")
+        val legacyDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES), "SportCamHUD")
+        val name = ExportNaming.uniqueFilename(baseName) { candidate ->
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                resolver.query(MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                    arrayOf(MediaStore.Video.Media._ID),
+                    "${MediaStore.Video.Media.DISPLAY_NAME} = ? AND ${MediaStore.Video.Media.RELATIVE_PATH} = ?",
+                    arrayOf(candidate, "$directory/"), null)?.use { it.moveToFirst() } ?: false
+            } else File(legacyDir, candidate).exists()
+        }
         val values = ContentValues().apply {
             put(MediaStore.Video.Media.DISPLAY_NAME, name)
             put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")

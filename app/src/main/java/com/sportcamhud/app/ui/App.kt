@@ -1,8 +1,17 @@
 package com.sportcamhud.app.ui
 
 import android.content.Intent
+import android.content.res.Configuration
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.rememberScrollState
@@ -62,6 +71,8 @@ fun SportCamHudApp(vm: HudViewModel) {
         var tab by rememberSaveable { mutableIntStateOf(0) }
         var showGarminLogin by rememberSaveable { mutableStateOf(false) }
         var fullscreenEdit by rememberSaveable { mutableStateOf(false) }
+        val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+        var landscapeNav by rememberSaveable { mutableStateOf(false) }
 
         if (showGarminLogin) {
             Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
@@ -85,32 +96,80 @@ fun SportCamHudApp(vm: HudViewModel) {
             return@MaterialTheme
         }
 
-        Scaffold(
-            modifier = Modifier.fillMaxSize(),
-            bottomBar = {
-                NavigationBar {
-                    listOf("🎬" to "Projekt", "📊" to "Wskaźniki", "💾" to "Eksport", "⚙️" to "Ustawienia").forEachIndexed { i, (icon, label) ->
-                        NavigationBarItem(
-                            selected = tab == i,
-                            onClick = { tab = i },
-                            icon = { Text(icon) },
-                            label = { Text(label) },
-                        )
+        if (landscape) {
+            BackHandler(enabled = landscapeNav) { landscapeNav = false }
+            BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
+                // Use the entire safe display height. Reserve a usable right panel,
+                // and align the picture itself to the left (not the screen centre).
+                val aspect = vm.video?.let { it.displayWidth.toFloat() / it.displayHeight } ?: (16f / 9f)
+                val rightMin = minOf(230.dp, maxWidth * 0.39f)
+                val availableWidth = (maxWidth - rightMin).coerceAtLeast(1.dp)
+                val pictureWidth = minOf(availableWidth, (maxHeight - 64.dp).coerceAtLeast(1.dp) * aspect)
+                Row(Modifier.fillMaxSize().padding(bottom = 14.dp)) {
+                    Box(Modifier.width(pictureWidth).fillMaxHeight().background(Color.Black)) {
+                        PreviewPane(vm, editMode = tab == 1, splitPane = true,
+                            onFullScreenEdit = { fullscreenEdit = true })
+                    }
+                    Box(Modifier.width(1.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant))
+                    Column(Modifier.weight(1f).fillMaxHeight()) {
+                        if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                        if (tab != 1) StatusBar(vm)
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            when (tab) {
+                                0 -> ProjectTab(vm)
+                                1 -> IndicatorsTab(vm, onFullScreenEdit = { fullscreenEdit = true }, inline = true)
+                                2 -> ExportTab(vm)
+                                else -> SettingsTab(vm, onConnectGarmin = { showGarminLogin = true })
+                            }
+                        }
                     }
                 }
-            },
-        ) { padding ->
-            Column(Modifier.padding(padding).fillMaxSize()) {
-                PreviewPane(vm, editMode = tab == 1, onFullScreenEdit = { fullscreenEdit = true })
-                if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                StatusBar(vm)
-                HorizontalDivider()
-                Box(Modifier.weight(1f).fillMaxWidth()) {
-                    when (tab) {
-                        0 -> ProjectTab(vm)
-                        1 -> IndicatorsTab(vm, onFullScreenEdit = { fullscreenEdit = true })
-                        2 -> ExportTab(vm)
-                        else -> SettingsTab(vm, onConnectGarmin = { showGarminLogin = true })
+                // A narrow bottom-edge gesture target remains even when the bar is hidden.
+                // Navigation overlays the content, so toggling it never changes HUD geometry.
+                if (landscapeNav) {
+                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                        .pointerInput(Unit) {
+                            var dy = 0f
+                            detectVerticalDragGestures(
+                                onDragStart = { dy = 0f },
+                                onDragEnd = { if (dy > 24.dp.toPx()) landscapeNav = false },
+                            ) { change, amount -> change.consume(); dy += amount }
+                        }) {
+                        HudNavigation(tab) { tab = it; landscapeNav = false }
+                    }
+                } else {
+                    Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(14.dp)
+                        .pointerInput(Unit) {
+                            var dy = 0f
+                            detectVerticalDragGestures(
+                                onDragStart = { dy = 0f },
+                                onDragEnd = { if (dy < -12.dp.toPx()) landscapeNav = true },
+                            ) { change, amount -> change.consume(); dy += amount }
+                        }, contentAlignment = Alignment.Center) {
+                        // Small handle, not a navigation bar.
+                        Box(Modifier.width(72.dp).height(14.dp).clickable { landscapeNav = true }, contentAlignment = Alignment.Center) {
+                            Box(Modifier.width(44.dp).height(4.dp).background(Color.Gray))
+                        }
+                    }
+                }
+            }
+        } else {
+            Scaffold(
+                modifier = Modifier.fillMaxSize(),
+                bottomBar = { HudNavigation(tab) { tab = it } },
+            ) { padding ->
+                Column(Modifier.padding(padding).fillMaxSize()) {
+                    PreviewPane(vm, editMode = tab == 1, onFullScreenEdit = { fullscreenEdit = true })
+                    if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                    StatusBar(vm)
+                    HorizontalDivider()
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        when (tab) {
+                            0 -> ProjectTab(vm)
+                            1 -> IndicatorsTab(vm, onFullScreenEdit = { fullscreenEdit = true })
+                            2 -> ExportTab(vm)
+                            else -> SettingsTab(vm, onConnectGarmin = { showGarminLogin = true })
+                        }
                     }
                 }
             }
@@ -120,6 +179,16 @@ fun SportCamHudApp(vm: HudViewModel) {
         vm.crashReport?.let { CrashReportDialog(it, onClose = { vm.crashReport = null }) }
         if (!vm.exporting && vm.crashReport == null && vm.activityChoices == null) {
             vm.updateAvailable?.let { update -> GitHubUpdateDialog(vm, update) }
+        }
+    }
+}
+
+@Composable
+private fun HudNavigation(tab: Int, onTab: (Int) -> Unit) {
+    NavigationBar {
+        listOf("🎬" to "Projekt", "📊" to "Wskaźniki", "💾" to "Eksport", "⚙️" to "Ustawienia").forEachIndexed { i, (icon, label) ->
+            NavigationBarItem(selected = tab == i, onClick = { onTab(i) },
+                icon = { Text(icon) }, label = { Text(label) })
         }
     }
 }

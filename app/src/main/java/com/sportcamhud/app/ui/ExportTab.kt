@@ -22,6 +22,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RangeSlider
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -82,6 +83,17 @@ fun ExportTab(vm: HudViewModel) {
         val (outW, outH) = vm.exportSize(vm.projectOutputVideo ?: v)
         val encoders = remember(outW, outH) { DeviceVideoCodecs.availability(outW, outH) }
         val selected = encoders.first { it.codec == vm.selectedCodec }
+        Text("Bitrate wideo: ${vm.exportBitrateMbps} Mbps")
+        Slider(
+            value = vm.exportBitrateMbps.toFloat(),
+            onValueChange = { vm.changeExportBitrate(it.toInt()) },
+            valueRange = 5f..120f,
+            steps = 22,
+            enabled = !vm.exporting,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Text("5–120 Mbps, krok 5 · docelowy bitrate VBR", style = MaterialTheme.typography.bodySmall)
+        Text("Nazwa filmu: ${vm.projectExportFilename}", style = MaterialTheme.typography.bodySmall)
         Text("Kodek wideo (MP4)")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             for (cap in encoders) {
