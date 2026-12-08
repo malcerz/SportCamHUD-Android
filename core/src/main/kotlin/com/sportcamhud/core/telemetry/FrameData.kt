@@ -25,12 +25,13 @@ class FrameData(
     /** Bounds of the selected clip, in the same absolute clock as FIT. */
     val clipStart: Long = videoStart,
     val clipEnd: Long = videoEnd,
+    val activityDataset: TelemetryDataset? = dataset,
 ) {
     /** True when the field has data from the activity file or from the camera. */
-    fun has(field: String): Boolean = dataset?.has(field) == true || camera?.has(field) == true
+    fun has(field: String): Boolean = activityDataset?.has(field) == true || camera?.has(field) == true
 
     fun info(field: String): FieldInfo? = CameraTelemetry.INFO[field]?.takeIf { camera?.has(field) == true }
-        ?: dataset?.info(field)
+        ?: activityDataset?.info(field)
 }
 
 /** Maps video presentation time onto the telemetry timeline. */
@@ -45,6 +46,7 @@ class TelemetryTimeline(
     val camera: CameraTelemetry? = null,
     private val clipStartMs: Long? = null,
     private val clipEndMs: Long? = null,
+    private val activityDataset: TelemetryDataset? = dataset,
 ) {
     private val dateFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd")
     private val timeFmt = DateTimeFormatter.ofPattern("HH:mm:ss")
@@ -55,7 +57,7 @@ class TelemetryTimeline(
         val to = endMs.coerceIn(from, videoDurationMs)
         return TelemetryTimeline(
             dataset?.forClip(videoStart + from, videoStart + to),
-            videoStart, videoDurationMs, zone, camera, from, to,
+            videoStart, videoDurationMs, zone, camera, from, to, activityDataset,
         )
     }
 
@@ -63,19 +65,19 @@ class TelemetryTimeline(
         val t = videoStart + videoPositionMs
         val ds = dataset
         val values = HashMap<String, Double?>()
-        if (ds != null) for (key in ds.fields.keys) values[key] = ds.valueAt(key, t)
+        // Read values on the original timeline: clipping is for history/route only.
+        if (activityDataset != null) for (key in activityDataset.fields.keys) {
+            values[key] = activityDataset.valueAt(key, t)
+        }
         camera?.let { cam -> for (key in cam.fields.keys) values[key] = cam.valueAt(key, videoPositionMs) }
 
         val displayZone = ds?.timezoneOffsetSec?.let { ZoneOffset.ofTotalSeconds(it) } ?: zone
         val local = Instant.ofEpochMilli(t).atZone(displayZone)
 
         // Elapsed: active (timer running) time since the activity start; video time otherwise.
-        val originMs = clipStartMs ?: 0L
-        val elapsed = ds?.activeTime?.let { active ->
-            val seconds = active.activeSecondsAt(t)
-            if (clipStartMs == null) seconds else seconds - active.activeSecondsAt(videoStart + originMs)
-        }?.coerceAtLeast(0.0) ?: ((videoPositionMs - originMs).coerceAtLeast(0L) / 1000.0)
-        val avg = averageSpeed(ds, t, elapsed)
+        val elapsed = activityDataset?.activeTime?.activeSecondsAt(t)?.coerceAtLeast(0.0)
+            ?: (videoPositionMs.coerceAtLeast(0L) / 1000.0)
+        val avg = averageSpeed(activityDataset, t, elapsed)
         return FrameData(
             time = t,
             values = values,
@@ -90,6 +92,7 @@ class TelemetryTimeline(
             camera = camera,
             clipStart = videoStart + (clipStartMs ?: 0L),
             clipEnd = videoStart + (clipEndMs ?: videoDurationMs),
+            activityDataset = activityDataset,
         )
     }
 
