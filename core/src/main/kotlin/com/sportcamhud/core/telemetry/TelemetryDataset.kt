@@ -125,6 +125,55 @@ class TelemetryDataset(
         sourceName,
     )
 
+    /**
+     * Render-only subset on the already synchronised UTC timeline. The original FIT is
+     * retained for SmartSync. Boundary values use the field interpolation policy;
+     * samples outside the clip are not included in statistics or the route.
+     */
+    fun forClip(from: Long, to: Long): TelemetryDataset {
+        require(to >= from)
+        val clippedFields = fields.mapValues { (key, series) ->
+            if (series.isEmpty()) Series.EMPTY else {
+                val samples = ArrayList<Pair<Long, Double>>()
+                if (from in series.start..series.end) valueAt(key, from)?.let { samples.add(from to it) }
+                val first = max(0, series.floorIndex(from) + 1)
+                val last = series.floorIndex(to)
+                for (i in first..last) {
+                    if (series.times[i] < to) samples.add(series.times[i] to series.values[i])
+                }
+                if (to > from && to in series.start..series.end)
+                    valueAt(key, to)?.let { samples.add(to to it) }
+                val sliced = Series.of(samples)
+                // Distance displayed for this clip starts at zero, not at the beginning of FIT.
+                if (key == Fields.DISTANCE && !sliced.isEmpty()) {
+                    val base = sliced.values.first()
+                    sliced.mapValues { (it - base).coerceAtLeast(0.0) }
+                } else sliced
+            }
+        }
+        val points = ArrayList<GpsPoint>()
+        fun addBoundary(t: Long) {
+            if (track.isEmpty() || t !in track.first().time..track.last().time) return
+            val i = trackIndexAt(t)
+            if (i < 0) return
+            val a = track[i]
+            if (a.time == t) {
+                points.add(a)
+                return
+            }
+            if (i + 1 >= track.size) return
+            val b = track[i + 1]
+            val gap = b.time - a.time
+            if (gap <= 0 || gap > Series.DEFAULT_MAX_GAP_MS) return
+            val f = (t - a.time).toDouble() / gap
+            points.add(GpsPoint(t, a.lat + (b.lat - a.lat) * f, a.lon + (b.lon - a.lon) * f))
+        }
+        addBoundary(from)
+        points.addAll(track.filter { it.time > from && it.time < to })
+        if (to > from) addBoundary(to)
+        return TelemetryDataset(clippedFields, points, activeTime, timezoneOffsetSec, fieldInfo, sourceName)
+    }
+
     /** Value of [field] at [t] using the interpolation policy of the Windows app. */
     fun valueAt(field: String, t: Long): Double? {
         val s = get(field) ?: return null
