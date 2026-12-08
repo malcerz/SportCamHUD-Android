@@ -72,7 +72,8 @@ class HudCompositor(private val caches: RenderCaches = RenderCaches()) {
                             CompassRenderer.draw(ctx, cfg, b.value)
                         } else {
                             val txt = ValueFormat.format(b.value, if ("decimals" in cfg) b.decimals else 0, b.unit, cfg.bool("show_units", false))
-                            GaugeRenderer.draw(ctx, cfg, b.value, txt)
+                            val (lo, hi) = range(ctx, cfg, b.field, frame?.dataset)
+                            GaugeRenderer.draw(ctx, cfg.withAll(mapOf("min_val" to lo, "max_val" to hi)), b.value, txt)
                         }
                     }
                     "compass" -> CompassRenderer.draw(ctx, cfg, b.value)
@@ -101,8 +102,11 @@ class HudCompositor(private val caches: RenderCaches = RenderCaches()) {
     /** Bar scale: explicit min/max, or (auto_range) the activity range of the field. */
     private fun range(ctx: RenderContext, cfg: IndicatorConfig, field: String?, ds: TelemetryDataset?): Pair<Double, Double> {
         val explicit = cfg.double("min_val", 0.0) to cfg.double("max_val", 100.0)
-        if (!cfg.bool("auto_range", false) || field == null || ds == null) return explicit
-        val key = "${cfg.key}|$field"
+        val auto = cfg.bool("auto_scale", cfg.bool("auto_range", false))
+        val autoMin = auto || cfg.bool("auto_min", false)
+        val autoMax = auto || cfg.bool("auto_max", false)
+        if ((!autoMin && !autoMax) || field == null || ds == null) return explicit
+        val key = "${cfg.key}|$field|${ds.start}|${ds.end}|${cfg.props}"
         ctx.caches.ranges[key]?.let { return it }
         val s = ds[field] ?: return explicit
         val lo = convert(field, s.minValue())
@@ -112,7 +116,11 @@ class HudCompositor(private val caches: RenderCaches = RenderCaches()) {
             Fields.ALT -> floor(lo / 10) * 10 to ceil(hi / 10) * 10
             Fields.BATTERY -> 0.0 to 100.0
             else -> floor(lo) to ceil(hi)
-        }.let { if (it.second <= it.first) it.first to it.first + 1 else it }
+        }.let {
+            val minimum = if (autoMin) it.first else explicit.first
+            val maximum = if (autoMax) it.second else explicit.second
+            minimum to maxOf(minimum + 0.001, maximum)
+        }
         ctx.caches.ranges[key] = r
         return r
     }
