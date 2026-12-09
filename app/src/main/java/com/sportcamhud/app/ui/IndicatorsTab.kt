@@ -33,6 +33,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -79,11 +80,28 @@ fun indicatorName(cfg: IndicatorConfig): String =
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun IndicatorsTab(vm: HudViewModel, onFullScreenEdit: () -> Unit = {}) {
+fun IndicatorsTab(vm: HudViewModel, onFullScreenEdit: () -> Unit = {}, inline: Boolean = false) {
     var editing by remember { mutableStateOf<String?>(null) }
     var addMenu by remember { mutableStateOf(false) }
     val importPreset = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(vm::importLayout) }
     val exportPreset = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { it?.let(vm::exportLayout) }
+
+    val selected = vm.selectedKey?.let { vm.layout.indicators[it] }
+    if (inline && selected != null) {
+        key(selected.key) {
+            Column(Modifier.fillMaxSize().padding(horizontal = 10.dp)) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text(indicatorName(selected), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                    TextButton(onClick = { vm.selectedKey = null }) { Text("Lista") }
+                }
+                IndicatorProperties(selected, { vm.updateIndicator(it) }, Modifier.weight(1f))
+                if (selected.key !in BUILTIN_NAMES) {
+                    TextButton(onClick = { vm.removeIndicator(selected.key) }) { Text("Usuń") }
+                }
+            }
+        }
+        return
+    }
 
     Column(Modifier.fillMaxSize()) {
         FlowRow(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -107,7 +125,8 @@ fun IndicatorsTab(vm: HudViewModel, onFullScreenEdit: () -> Unit = {}) {
             OutlinedButton(onClick = onFullScreenEdit, enabled = vm.video != null) { Text("⛶ Pełny ekran edycji") }
         }
         Text(
-            "Stuknij wskaźnik na filmie lub wybierz go z listy, a potem przeciągnij palcem na podglądzie. " +
+            if (inline) "Dotknij wskaźnika, aby edytować jego właściwości tutaj. Przeciągnij na filmie, aby zmienić pozycję."
+            else "Stuknij wskaźnik na filmie lub wybierz go z listy, a potem przeciągnij palcem na podglądzie. " +
                 "Ustawienia otwieraj osobno przyciskiem Właściwości.",
             Modifier.padding(horizontal = 12.dp),
             style = MaterialTheme.typography.bodySmall,
@@ -173,7 +192,17 @@ private fun IndicatorEditor(
         onDismissRequest = onClose,
         title = { Text(indicatorName(cfg)) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            IndicatorProperties(cfg, onChange)
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Gotowe") } },
+        dismissButton = { if (onDelete != null) TextButton(onClick = onDelete) { Text("Usuń") } },
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun IndicatorProperties(cfg: IndicatorConfig, onChange: (IndicatorConfig) -> Unit, modifier: Modifier = Modifier) {
+            Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 LabeledSwitch("Włączony", cfg.enabled) { onChange(cfg.with("enabled", it)) }
                 TextProp("Etykieta", cfg.label) { onChange(cfg.with("label", it)) }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -299,10 +328,6 @@ private fun IndicatorEditor(
                 if (form != "map") ColorProp("Kolor tekstu", cfg.string("text_color", "#FFFFFF")) { onChange(cfg.with("text_color", it)) }
                 SliderProp("Krycie", cfg.double("opacity", 1.0), 0.1, 1.0) { onChange(cfg.with("opacity", it)) }
             }
-        },
-        confirmButton = { TextButton(onClick = onClose) { Text("Gotowe") } },
-        dismissButton = { if (onDelete != null) TextButton(onClick = onDelete) { Text("Usuń") } },
-    )
 }
 
 @Composable

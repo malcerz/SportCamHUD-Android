@@ -18,6 +18,9 @@ import androidx.media3.exoplayer.ExoPlayer
 import com.sportcamhud.app.export.HudOverlay
 import com.sportcamhud.app.export.ExportStats
 import com.sportcamhud.app.export.VideoExporter
+import com.sportcamhud.core.export.ExportNaming
+import java.time.ZoneId
+import java.time.ZoneOffset
 import com.sportcamhud.app.export.VideoCodec
 import com.sportcamhud.app.export.DeviceVideoCodecs
 import com.sportcamhud.app.export.BenchmarkMode
@@ -143,6 +146,21 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
     var clipStartMs by mutableLongStateOf(0L)
     /** Shorter side of the rendered film in px; 0 keeps the original size. */
     var exportShortSide by mutableIntStateOf(prefs.getInt("export_short_side", 1080)); private set
+    var exportBitrateMbps by mutableIntStateOf(ExportNaming.normalizeMbps(prefs.getInt("export_bitrate_mbps", 40))); private set
+
+    fun changeExportBitrate(mbps: Int) {
+        if (exporting) return
+        exportBitrateMbps = ExportNaming.normalizeMbps(mbps)
+        prefs.edit().putInt("export_bitrate_mbps", exportBitrateMbps).apply()
+    }
+
+    val projectExportFilename: String get() {
+        val first = videos.firstOrNull() ?: video
+        val start = first?.let { cameraCache[it.uri]?.first?.utcStartMs ?: it.creationTime }
+            ?: dataset?.start ?: System.currentTimeMillis()
+        val zone = dataset?.timezoneOffsetSec?.let { ZoneOffset.ofTotalSeconds(it) } ?: ZoneId.systemDefault()
+        return ExportNaming.recordingFilename(start, zone)
+    }
     /** Why the previous run of the app died, shown once on launch. */
     var crashReport by mutableStateOf(CrashLog.takeReport(app))
     var clipEndMs by mutableLongStateOf(0L)
@@ -717,6 +735,7 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
         val trimsSnapshot = sources.map { info -> info to trimFor(info) }.filter { it.second.second > it.second.first }
         if (trimsSnapshot.isEmpty()) { status = "Wybierz niepusty fragment filmu."; return }
         val codec = selectedCodec
+        val bitrateMbps = exportBitrateMbps
         // The first included source determines the common output canvas.
         val (outW, outH) = exportSize(trimsSnapshot.first().first)
         try {
@@ -734,6 +753,7 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
         val resumeIndex = player.currentMediaItemIndex
         player.stop()
         val exportLayout = layout
+        val outputFilename = projectExportFilename
         CrashLog.exportStarted()
         CrashLog.step("Projekt: ${trimsSnapshot.size} MP4, ${outW}x$outH, ${codec.label}")
         exportJob = viewModelScope.launch {
@@ -768,9 +788,7 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
                 val source = probes.first().copy(hdr = probes.any { it.hdr })
                 val plans = exporter.plans(source, outW, outH)
                 status = "Renderowanie ${segments.size} klipów do jednego MP4…"
-                val name = if (segments.size == 1) trimsSnapshot.first().first.name
-                    else trimsSnapshot.first().first.name.substringBeforeLast('.') + "_JOIN_${segments.size}.mp4"
-                exportResult = exporter.exportProject(segments, name, plans, codec,
+                exportResult = exporter.exportProject(segments, outputFilename, plans, codec, bitrateMbps,
                     CrashLog::step, { exportProgress = it }, { exportStats = it })
                 status = "Gotowe! Jeden film zapisano w Filmy/SportCamHUD."
                 CrashLog.exportFinished("zapisano")
@@ -796,6 +814,7 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
         val v = video ?: return
         if (exporting || busy) return
         val codec = selectedCodec
+        val bitrateMbps = exportBitrateMbps
         val (outW, outH) = exportSize(v)
         try {
             DeviceVideoCodecs.requireSupported(codec, outW, outH)
@@ -813,7 +832,7 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
         exporting = true
         benchmarkRunning = true
         benchmarkResults = emptyList()
-        benchmarkProfile = "${codec.label}, ${outW}×$outH, fragment ${end - start} ms"
+        benchmarkProfile = "${codec.label}, ${outW}×$outH, $bitrateMbps Mbps, fragment ${end - start} ms"
         benchmarkPhase = "Przygotowanie…"
         exportResult = null // Benchmark must not masquerade as an ordinary exported movie.
         exportStats = ExportStats()
@@ -839,7 +858,7 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
                     status = "Benchmark: ${mode.title}"
                     val result = try {
                         exporter.benchmarkStep(
-                            v.uri, start, end, overlays, plan, codec, mode,
+                            v.uri, start, end, overlays, plan, codec, bitrateMbps, mode,
                             CrashLog::step,
                             { exportProgress = it }, { exportStats = it },
                         )

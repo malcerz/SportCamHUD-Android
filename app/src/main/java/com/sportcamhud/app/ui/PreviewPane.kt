@@ -63,6 +63,7 @@ fun PreviewPane(
     vm: HudViewModel,
     editMode: Boolean = false,
     fullscreen: Boolean = false,
+    splitPane: Boolean = false,
     onFullScreenEdit: (() -> Unit)? = null,
 ) {
     val v = vm.video
@@ -154,15 +155,15 @@ fun PreviewPane(
         }
     } else Modifier
 
-    Column(if (fullscreen) Modifier.fillMaxSize() else Modifier) {
+    Column(if (fullscreen || splitPane) Modifier.fillMaxSize() else Modifier) {
         Box(
-            (if (fullscreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth())
+            (if (fullscreen) Modifier.fillMaxSize() else if (splitPane) Modifier.weight(1f).fillMaxWidth() else Modifier.fillMaxWidth())
                 .background(Color.Black),
-            contentAlignment = Alignment.Center,
+            contentAlignment = if (splitPane) Alignment.TopStart else Alignment.Center,
         ) {
         // Landscape fullscreen must fit video height; ordinary inline preview
         // uses width as before. Gesture positions remain video-relative.
-        val videoModifier = if (fullscreen)
+        val videoModifier = if (fullscreen || splitPane)
             Modifier.aspectRatio(vw.toFloat() / vh, matchHeightConstraintsFirst = true)
         else Modifier.heightIn(max = 420.dp).aspectRatio(vw.toFloat() / vh)
         Box(videoModifier.clipToBounds().then(editGestures)) {
