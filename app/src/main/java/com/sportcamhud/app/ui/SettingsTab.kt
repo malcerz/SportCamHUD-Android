@@ -12,6 +12,12 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -86,9 +92,22 @@ fun SettingsTab(vm: HudViewModel, onConnectGarmin: () -> Unit) {
                 OutlinedButton(onClick = { vm.tiles.clear() }) { Text("Wyczyść pamięć podręczną mapy") }
             }
         }
-        Text(
-            "Mapy: © OpenStreetMap contributors, © CARTO; zdjęcia satelitarne © Esri.",
-            style = MaterialTheme.typography.bodySmall,
-        )
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Mapy i klucze API", style = MaterialTheme.typography.titleMedium)
+                var esri by remember(vm.esriMapKey) { mutableStateOf(vm.esriMapKey) }
+                var carto by remember(vm.cartoMapKey) { mutableStateOf(vm.cartoMapKey) }
+                OutlinedTextField(esri, { esri = it }, label = { Text("Esri / ArcGIS API key") },
+                    singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(), enabled = !vm.exporting)
+                OutlinedTextField(carto, { carto = it }, label = { Text("CARTO API key") },
+                    singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                    modifier = Modifier.fillMaxWidth(), enabled = !vm.exporting)
+                Button(onClick = { vm.saveMapKeys(esri, carto) }, enabled = !vm.exporting) { Text("Zapisz klucze") }
+                if (vm.mapKeyStatus.isNotBlank()) Text(vm.mapKeyStatus)
+                Text("Klucze są przechowywane lokalnie, zaszyfrowane, poza presetem JSON. OpenStreetMap nie wymaga klucza. Esri i CARTO wymagają właściwych uprawnień/licencji. Eksport pobiera kafelki bieżącej klatki; prawo do użycia w filmie zależy od licencji dostawcy.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
+        }
     }
 }

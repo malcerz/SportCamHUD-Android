@@ -26,6 +26,7 @@ import com.sportcamhud.app.export.DeviceVideoCodecs
 import com.sportcamhud.app.export.BenchmarkMode
 import com.sportcamhud.app.export.BenchmarkResult
 import com.sportcamhud.app.garmin.KeystoreTokenStore
+import com.sportcamhud.app.garmin.MapKeyStore
 import com.sportcamhud.app.render.AndroidHudCanvas
 import com.sportcamhud.app.render.TileCache
 import com.sportcamhud.app.video.VideoInfo
@@ -66,7 +67,25 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
     private val githubUpdater = GitHubUpdater(app)
 
     val player: ExoPlayer = ExoPlayer.Builder(app).build()
-    val tiles = TileCache(File(app.cacheDir, "tiles_v2")) // v2: CARTO tiles with the API-key stamp are not reused
+    private val mapKeyStore = MapKeyStore(app)
+    var esriMapKey by mutableStateOf(mapKeyStore.load("esri")); private set
+    var cartoMapKey by mutableStateOf(mapKeyStore.load("carto")); private set
+    var mapKeyStatus by mutableStateOf(""); private set
+    val tiles = TileCache(File(app.cacheDir, "tiles_v3"), esriMapKey, cartoMapKey)
+
+    fun saveMapKeys(esri: String, carto: String) {
+        if (exporting) return
+        val e = esri.trim()
+        val c = carto.trim()
+        val savedEsri = mapKeyStore.save("esri", e)
+        val savedCarto = mapKeyStore.save("carto", c)
+        esriMapKey = mapKeyStore.load("esri")
+        cartoMapKey = mapKeyStore.load("carto")
+        tiles.changeKeys(esriMapKey, cartoMapKey)
+        previewCompositor.invalidate()
+        mapKeyStatus = if (savedEsri && savedCarto) "Zapisano klucze lokalnie. Sprawdź mapę w podglądzie."
+            else "Nie udało się zapisać wszystkich kluczy w Android Keystore."
+    }
     val previewCompositor = HudCompositor()
 
     val tokenStore = KeystoreTokenStore(app)
@@ -714,6 +733,7 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
         var firstPtsUs: Long? = null
         val compositor = HudCompositor()
         var hudCanvas: AndroidHudCanvas? = null
+        val exportTiles = tiles.exportSource()
         HudOverlay(log = CrashLog::step, onFrame = onFrame) { canvas, w, h, ptsUs ->
             // Empty overlay still allocates/clears/uploads the identical bitmap
             // and runs OverlayEffect; only the indicators are omitted.
@@ -723,7 +743,7 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
                 if (firstPtsUs == null) firstPtsUs = ptsUs
                 val relativeUs = if (normalizePts) ptsUs - (firstPtsUs ?: ptsUs) else ptsUs
                 val posMs = clipStart + relativeUs.coerceAtLeast(0L) / 1000
-                compositor.render(c, w, h, exportLayout, tl?.frameAt(posMs), tiles)
+                compositor.render(c, w, h, exportLayout, tl?.frameAt(posMs), exportTiles)
             }
         }
     }
@@ -760,25 +780,11 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val exporter = VideoExporter(ctx)
                 val segments = ArrayList<VideoExporter.Segment>()
-                val map = exportLayout.indicators.values.firstOrNull { it.enabled && it.form == "map" }
                 val probes = ArrayList<VideoExporter.SourceInfo>()
                 for ((info, trim) in trimsSnapshot) {
                     val (start, end) = trim
                     val cam = cameraCache[info.uri]?.first
                     val tl = buildTimeline(info, cam).first.forClip(start, end)
-                    val track = tl.dataset?.track
-                    if (map != null && !track.isNullOrEmpty()) {
-                        val z = map.int("zoom", 16).coerceIn(1, MapRenderer.maxZoom(map.string("map_style", "light_all")))
-                        val tileScale = maxOf(0.5, minOf(outW, outH) / 1080.0)
-                        val radius = map.double("size", 18.0) / 100.0 * outW / 2 * 1.45 / tileScale
-                        val tilesNeeded = MapRenderer.tilesForTrack(track.map { it.lat to it.lon }, z, radius)
-                        status = "Pobieranie kafelków mapy: ${info.name}…"
-                        withContext(Dispatchers.IO) {
-                            try { tiles.prefetch(map.string("map_style", "light_all"), tilesNeeded) }
-                            catch (e: kotlinx.coroutines.CancellationException) { throw e }
-                            catch (e: Exception) { CrashLog.step("kafelki nie pobrane: $e") }
-                        }
-                    }
                     probes += withContext(Dispatchers.IO) { exporter.probe(info.uri) }
                     segments += VideoExporter.Segment(
                         info.uri, start, end.takeIf { it < info.durationMs },

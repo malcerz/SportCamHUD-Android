@@ -10,6 +10,7 @@ import kotlin.math.roundToInt
 /** Source of map tiles; returns null while a tile is not (yet) available. */
 interface TileSource {
     fun tile(style: String, z: Int, x: Int, y: Int): HudImage?
+    fun message(style: String): String? = null
 }
 
 /** Per-frame drawing context shared by all renderers. Sizes follow the Windows `s()` helper. */

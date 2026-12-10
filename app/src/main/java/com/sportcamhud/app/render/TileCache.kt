@@ -1,6 +1,5 @@
 package com.sportcamhud.app.render
 
-import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.LruCache
 import com.sportcamhud.core.render.HudImage
@@ -11,96 +10,124 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import okhttp3.Cache
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
-/**
- * Map tiles for the moving map: memory LRU + disk cache, downloaded with the same
- * tile servers as the Windows app (CARTO basemaps / Esri imagery).
- */
-class TileCache(private val dir: File) : TileSource {
+/** Authenticated providers use session memory; public OSM uses HTTP-compliant disk cache. */
+class TileCache(private val dir: File, esriKey: String = "", cartoKey: String = "") : TileSource {
+    private data class Keys(val esri: String, val carto: String, val revision: Long = 0)
+    @Volatile private var keys = Keys(esriKey, cartoKey)
     private val http = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .build()
+        .connectTimeout(6, TimeUnit.SECONDS).readTimeout(8, TimeUnit.SECONDS)
+        .callTimeout(12, TimeUnit.SECONDS)
+        .followRedirects(false).followSslRedirects(false).build()
+    private val publicHttp = http.newBuilder().cache(Cache(File(dir, "osm_http"), 64L * 1024 * 1024)).build()
     private val memory = object : LruCache<String, AndroidHudImage>(48 * 1024 * 1024) {
         override fun sizeOf(key: String, value: AndroidHudImage) = value.bitmap.byteCount
     }
     private val inFlight = ConcurrentHashMap.newKeySet<String>()
+    private val retryAt = ConcurrentHashMap<String, Long>()
+    private val errors = ConcurrentHashMap<String, String>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val limiter = Semaphore(4)
-
     private val _version = MutableStateFlow(0)
-    /** Bumped whenever a tile arrives, so the preview can redraw. */
     val version: StateFlow<Int> = _version
+    private fun bump() { _version.update { it + 1 } }
 
-    private fun key(style: String, z: Int, x: Int, y: Int) = "$style/$z/$x/$y"
-    private fun file(style: String, z: Int, x: Int, y: Int) = File(dir, "$style/$z/$x/$y.png")
+    @Synchronized fun changeKeys(esri: String, carto: String) {
+        keys = Keys(esri, carto, keys.revision + 1)
+        memory.evictAll()
+        errors.clear()
+        retryAt.clear()
+        bump()
+    }
+    private fun key(style: String,z:Int,x:Int,y:Int, snapshot: Keys) = "${snapshot.revision}/$style/$z/$x/$y"
+    private fun credential(style: String, snapshot: Keys): String? = when (MapRenderer.keyProvider(style)) {
+        "esri" -> snapshot.esri
+        "carto" -> snapshot.carto
+        else -> null
+    }
+    override fun message(style: String): String? {
+        val canonical = MapRenderer.canonicalStyle(style)
+        if (credential(canonical, keys)?.isBlank() == true)
+            return "Brak klucza ${MapRenderer.keyProvider(canonical)?.uppercase()}"
+        return errors[canonical]
+    }
 
-    /** Non-blocking: returns a cached tile or schedules the download. */
     override fun tile(style: String, z: Int, x: Int, y: Int): HudImage? {
-        val k = key(style, z, x, y)
+        val snapshot = keys
+        val id = MapRenderer.canonicalStyle(style)
+        if (credential(id,snapshot)?.isBlank() == true) return null
+        val k = key(id,z,x,y,snapshot)
         memory.get(k)?.let { return it }
-        val f = file(style, z, x, y)
-        if (f.isFile) {
-            decode(f)?.let { memory.put(k, it); return it }
-        }
-        if (inFlight.add(k)) {
-            scope.launch {
-                limiter.withPermit {
-                    try {
-                        if (download(style, z, x, y)) _version.value = _version.value + 1
-                    } finally {
-                        inFlight.remove(k)
-                    }
-                }
+        if ((retryAt[k] ?: 0L) > android.os.SystemClock.elapsedRealtime()) return null
+        if (inFlight.add(k)) scope.launch {
+            limiter.withPermit {
+                try { fetch(id,z,x,y,snapshot) } finally { inFlight.remove(k); bump() }
             }
         }
         return null
     }
 
-    private fun decode(f: File): AndroidHudImage? =
-        BitmapFactory.decodeFile(f.absolutePath)?.let { AndroidHudImage(it.copy(Bitmap.Config.ARGB_8888, false)) }
-
-    private fun download(style: String, z: Int, x: Int, y: Int): Boolean {
-        val f = file(style, z, x, y)
-        if (f.isFile) return true
-        val req = Request.Builder()
-            .url(MapRenderer.tileUrl(style, z, x, y))
-            .header("User-Agent", "SportCamHUD-Android/1.1 (+https://github.com/malcerz/SportCamHUD-Android)")
-            .build()
-        return try {
-            http.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return false
-                val bytes = resp.body?.bytes() ?: return false
-                f.parentFile?.mkdirs()
-                val tmp = File(f.parentFile, f.name + ".tmp")
-                tmp.writeBytes(bytes)
-                tmp.renameTo(f)
-            }
-        } catch (_: Exception) {
-            false
+    /** Fetch only tiles requested for the current export frame, not the whole GPS route. */
+    fun exportSource(): TileSource = object : TileSource {
+        override fun message(style: String): String? = this@TileCache.message(style)
+        override fun tile(style: String,z:Int,x:Int,y:Int): HudImage? {
+            val snapshot = keys
+            val id = MapRenderer.canonicalStyle(style)
+            if (credential(id,snapshot)?.isBlank() == true) return null
+            val k = key(id,z,x,y,snapshot)
+            memory.get(k)?.let { return it }
+            if ((retryAt[k] ?: 0L) > android.os.SystemClock.elapsedRealtime()) return null
+            return fetch(id,z,x,y,snapshot)
         }
     }
 
-    /** Blocking prefetch used before an export so every frame has its tiles. */
-    fun prefetch(style: String, tiles: Set<Triple<Int, Int, Int>>, onProgress: (Int, Int) -> Unit = { _, _ -> }) {
-        var done = 0
-        for ((z, x, y) in tiles) {
-            download(style, z, x, y)
-            onProgress(++done, tiles.size)
+    private fun fetch(style: String,z:Int,x:Int,y:Int,snapshot:Keys): AndroidHudImage? {
+        if (snapshot != keys) return null
+        val k = key(style,z,x,y,snapshot)
+        val secret = credential(style,snapshot)
+        val url = MapRenderer.tileUrl(style,z,x,y).toHttpUrl().newBuilder()
+        if (!secret.isNullOrBlank()) url.addQueryParameter(
+            if (MapRenderer.keyProvider(style) == "esri") "token" else "api_key", secret)
+        val request = Request.Builder().url(url.build())
+            .header("User-Agent","SportCamHUD-Android/1.6.1 (+https://github.com/malcerz/SportCamHUD-Android)")
+            .build()
+        fun fail(message:String): AndroidHudImage? {
+            if (snapshot == keys) {
+                errors[style] = message
+                retryAt[k] = android.os.SystemClock.elapsedRealtime() + 30_000L
+            }
+            return null
         }
+        return try {
+            (if (secret == null) publicHttp else http).newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) return fail("Mapa: HTTP ${resp.code}")
+                val bytes = resp.body?.bytes() ?: return fail("Brak kafelka")
+                val bmp = BitmapFactory.decodeByteArray(bytes,0,bytes.size) ?: return fail("Nieprawidłowy kafelek")
+                if (snapshot != keys) return null
+                val image = AndroidHudImage(bmp)
+                // No persistent credential-bearing URLs; respect no-store in memory as well.
+                if (!resp.cacheControl.noStore) memory.put(k,image)
+                errors.remove(style)
+                retryAt.remove(k)
+                image
+            }
+        } catch (_:Exception) { fail("Błąd połączenia mapy") }
     }
 
     fun clear() {
-        memory.evictAll()
-        dir.deleteRecursively()
-        _version.value = _version.value + 1
+        val snapshot = keys
+        changeKeys(snapshot.esri,snapshot.carto)
+        runCatching { publicHttp.cache?.evictAll() }
     }
 }
