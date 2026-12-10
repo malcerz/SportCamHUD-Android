@@ -72,7 +72,7 @@ private val BUILTIN_NAMES = mapOf(
 
 private val FORM_NAMES = linkedMapOf(
     "text" to "Tekst", "gauge" to "Licznik", "bar" to "Suwak", "segment_bar" to "Segmenty",
-    "chart" to "Wykres", "compass" to "Kompas",
+    "chart" to "Wykres", "compass" to "Kompas", "map" to "Mapa", "static_map" to "Mapa", "time_display" to "Czas", "lean" to "Przechył",
 )
 
 fun indicatorName(cfg: IndicatorConfig): String =
@@ -204,6 +204,30 @@ private fun IndicatorEditor(
 private fun IndicatorProperties(cfg: IndicatorConfig, onChange: (IndicatorConfig) -> Unit, modifier: Modifier = Modifier) {
             Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 LabeledSwitch("Włączony", cfg.enabled) { onChange(cfg.with("enabled", it)) }
+                if (cfg.form == "map" || cfg.form == "static_map") {
+                    Text("Mapa — ustawienia", style = MaterialTheme.typography.titleMedium)
+                    val style = cfg.string("map_style", "light_all")
+                    val maxZoom = MapRenderer.maxZoom(style)
+                    SliderProp("ZOOM mapy", cfg.int("zoom", 16).coerceIn(1, maxZoom).toDouble(),
+                        1.0, maxZoom.toDouble(), integer = true) { onChange(cfg.with("zoom", it.toInt())) }
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedButton(onClick = { onChange(cfg.with("zoom", (cfg.int("zoom",16)-1).coerceIn(1,maxZoom))) },
+                            enabled = cfg.int("zoom",16) > 1, modifier = Modifier.weight(1f)) { Text("−") }
+                        Text("  ${cfg.int("zoom",16).coerceIn(1,maxZoom)}  ")
+                        OutlinedButton(onClick = { onChange(cfg.with("zoom", (cfg.int("zoom",16)+1).coerceIn(1,maxZoom))) },
+                            enabled = cfg.int("zoom",16) < maxZoom, modifier = Modifier.weight(1f)) { Text("+") }
+                    }
+                    Text("Styl mapy")
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        for ((id, name) in MapRenderer.STYLE_NAMES) {
+                            FilterChip(selected = MapRenderer.canonicalStyle(style) == id,
+                                onClick = { onChange(cfg.withAll(mapOf("map_style" to id, "zoom" to cfg.int("zoom",16).coerceIn(1,MapRenderer.maxZoom(id))))) },
+                                label = { Text(name) })
+                        }
+                    }
+                    Text("Klucze Esri / CARTO: Ustawienia → Mapy i klucze API.",
+                        style = MaterialTheme.typography.bodySmall)
+                }
                 TextProp("Etykieta", cfg.label) { onChange(cfg.with("label", it)) }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     NumberProp("Pozycja X (%)", cfg.x) { onChange(cfg.with("x", it.coerceIn(0.0, 100.0))) }
@@ -211,10 +235,10 @@ private fun IndicatorProperties(cfg: IndicatorConfig, onChange: (IndicatorConfig
                 }
 
                 val form = cfg.form
-                if (form != "time_display" && form != "map" && form != "lean") {
+                if (form != "time_display" && form != "map" && form != "static_map" && form != "lean") {
                     Text("Forma")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        for ((f, name) in FORM_NAMES) {
+                        for ((f, name) in FORM_NAMES.filterKeys { it !in setOf("map", "static_map", "time_display", "lean") }) {
                             FilterChip(selected = form == f, onClick = { onChange(cfg.with("form", f)) }, label = { Text(name) })
                         }
                     }
@@ -271,14 +295,7 @@ private fun IndicatorProperties(cfg: IndicatorConfig, onChange: (IndicatorConfig
                             }
                         }
                     }
-                    "map" -> {
-                        SliderProp("Powiększenie (zoom)", cfg.int("zoom", 16).toDouble(), 10.0, 19.0, integer = true) { onChange(cfg.with("zoom", it.toInt())) }
-                        Text("Styl mapy")
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            for ((s, name) in MapRenderer.STYLE_NAMES) {
-                                FilterChip(selected = cfg.string("map_style", "light_all") == s, onClick = { onChange(cfg.with("map_style", s)) }, label = { Text(name) })
-                            }
-                        }
+                    "map", "static_map" -> {
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             FilterChip(cfg.string("map_orientation", "north_up") == "north_up", { onChange(cfg.with("map_orientation", "north_up")) }, { Text("Północ u góry") })
                             FilterChip(cfg.string("map_orientation", "north_up") == "track_up", { onChange(cfg.with("map_orientation", "track_up")) }, { Text("Kierunek jazdy u góry") })

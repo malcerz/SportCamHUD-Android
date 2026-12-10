@@ -15,41 +15,50 @@ import kotlin.math.tan
 object MapRenderer {
     const val TILE = 256
 
-    /** Map styles of the Windows app. */
-    /**
-     * Tile sources. CARTO basemaps now stamp "API KEY REQUIRED" on every tile, so the old
-     * CARTO style names (kept for Windows preset compatibility) map to keyless sources.
-     */
-    private const val OSM = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-    private const val ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services/"
+    private const val CARTO = "https://a.basemaps.cartocdn.com/"
+    private const val ESRI = "https://ibasemaps-api.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"
     val STYLES = linkedMapOf(
-        "light_all" to OSM,
-        "light_nolabels" to ESRI + "Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}",
-        "dark_all" to ESRI + "Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
-        "dark_nolabels" to ESRI + "Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}",
-        "voyager_all" to ESRI + "World_Street_Map/MapServer/tile/{z}/{y}/{x}",
-        "voyager_nolabels" to ESRI + "World_Topo_Map/MapServer/tile/{z}/{y}/{x}",
-        "satellite" to ESRI + "World_Imagery/MapServer/tile/{z}/{y}/{x}",
+        "osm" to "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+        "light_all" to CARTO + "light_all/{z}/{x}/{y}.png",
+        "light_nolabels" to CARTO + "light_nolabels/{z}/{x}/{y}.png",
+        "dark_all" to CARTO + "dark_all/{z}/{x}/{y}.png",
+        "dark_nolabels" to CARTO + "dark_nolabels/{z}/{x}/{y}.png",
+        "voyager_all" to CARTO + "voyager_all/{z}/{x}/{y}.png",
+        "voyager_nolabels" to CARTO + "voyager_nolabels/{z}/{x}/{y}.png",
+        "satellite" to ESRI,
     )
-
-    /** Human names for the style picker. */
     val STYLE_NAMES = linkedMapOf(
-        "light_all" to "OpenStreetMap",
-        "light_nolabels" to "Jasna (Esri)",
-        "dark_all" to "Ciemna (Esri)",
-        "voyager_all" to "Ulice (Esri)",
-        "voyager_nolabels" to "Topograficzna (Esri)",
-        "satellite" to "Satelita (Esri)",
+        "osm" to "OpenStreetMap (bez klucza)",
+        "light_all" to "CARTO Positron",
+        "light_nolabels" to "CARTO jasna bez etykiet",
+        "dark_all" to "CARTO Dark Matter",
+        "dark_nolabels" to "CARTO ciemna bez etykiet",
+        "voyager_all" to "CARTO Voyager",
+        "voyager_nolabels" to "CARTO Voyager bez etykiet",
+        "satellite" to "Esri World Imagery",
     )
-
-    /** Highest zoom each source serves; a higher configured zoom is clamped to it. */
-    fun maxZoom(style: String): Int = when (style) {
-        "light_nolabels", "dark_all", "dark_nolabels" -> 16
-        else -> 19
+    fun canonicalStyle(style: String): String {
+        val raw = style.lowercase()
+        val key = when (raw) {
+            "esri_satellite", "arcgis_satellite" -> "satellite"
+            else -> raw.removePrefix("carto_")
+        }
+        return if (key in STYLES) key else "osm"
     }
-
+    fun maxZoom(style: String): Int = 19
+    fun keyProvider(style: String): String? = when (canonicalStyle(style)) {
+        "osm" -> null
+        "satellite" -> "esri"
+        else -> "carto"
+    }
+    fun attributionLines(style: String): List<String> = when (canonicalStyle(style)) {
+        "satellite" -> listOf("Powered by Esri. Source: Esri, Vantor,", "Earthstar Geographics, and the GIS User Community")
+        "osm" -> listOf("© OpenStreetMap contributors")
+        else -> listOf("© OpenStreetMap contributors", "© CARTO")
+    }
+    /** Credential-free template; the Android transport adds the provider's key. */
     fun tileUrl(style: String, z: Int, x: Int, y: Int): String =
-        (STYLES[style] ?: STYLES.getValue("light_all")).replace("{z}", "$z").replace("{x}", "$x").replace("{y}", "$y")
+        STYLES.getValue(canonicalStyle(style)).replace("{z}", "$z").replace("{x}", "$x").replace("{y}", "$y")
 
     fun worldX(lon: Double, z: Int): Double = (lon + 180.0) / 360.0 * TILE * 2.0.pow(z)
     fun worldY(lat: Double, z: Int): Double {
@@ -86,7 +95,7 @@ object MapRenderer {
         val cy = rect.centerY
         val z = cfg.int("zoom", 16).coerceIn(1, maxZoom(cfg.string("map_style", "light_all")))
         val ts = max(0.5f, ctx.scale1080)
-        val style = cfg.string("map_style", "light_all")
+        val style = canonicalStyle(cfg.string("map_style", "light_all"))
         val circle = cfg.string("map_shape", "square") == "circle"
         val trackUp = cfg.string("map_orientation", "north_up") == "track_up"
 
@@ -103,6 +112,7 @@ object MapRenderer {
         if (trackUp) c.rotate(-heading.toFloat(), cx, cy)
 
         // Tiles.
+        var drewTile = false
         val reach = half * 1.45 / ts
         val n = 1 shl z
         val tiles = ctx.tiles
@@ -114,6 +124,7 @@ object MapRenderer {
                     val l = cx + ((tx * TILE - wx) * ts).toFloat()
                     val t = cy + ((ty * TILE - wy) * ts).toFloat()
                     c.image(img, l, t, l + TILE * ts + 0.5f, t + TILE * ts + 0.5f)
+                    drewTile = true
                 }
             }
         }
@@ -140,11 +151,33 @@ object MapRenderer {
         val mr = max(3f, cfg.float("marker_size", 7f) * ts)
         c.fillCircle(cx, cy, mr + 2 * ts, Colors.argb(255, 30, 30, 30))
         c.fillCircle(cx, cy, mr, Colors.parse(cfg.string("marker_color", "#FFFFFF")) ?: Colors.WHITE)
-        // Attribution required by the tile providers' terms.
-        if (tiles != null && cfg.bool("show_attribution", true)) {
-            val credit = if (style == "light_all") "© OpenStreetMap" else "© Esri"
-            val fs = max(8f, size * 0.045f)
-            c.text(credit, cx + half - 3 * ts, cy + half - 3 * ts, TextStyle(fs, Colors.argb(220, 40, 40, 40)), HAlign.RIGHT, VAlign.BOTTOM)
+        // Draw the same mandatory attribution in preview and export. Do not let
+        // an old Windows show_attribution=false preset hide the credits.
+        if (drewTile) {
+            val lines = attributionLines(style)
+            val pad = max(1f, size * 0.009f)
+            val available = size * if (circle) 0.72f else 0.97f
+            val baseFs = max(6f, size * 0.037f)
+            val widest = lines.maxOf { c.textWidth(it, baseFs) }.coerceAtLeast(1f)
+            val fs = baseFs * minOf(1f, (available - 2 * pad).coerceAtLeast(1f) / widest)
+            val lineHeight = fs * 1.28f
+            val w = lines.maxOf { c.textWidth(it, fs) } + 2 * pad
+            val h = lines.size * lineHeight + 2 * pad
+            val l = if (circle) cx - w / 2 else rect.left + pad
+            val bottom = if (circle) cy + half * 0.62f else rect.bottom - pad
+            val top = bottom - h
+            c.fillRect(l, top, l + w, bottom, Colors.argb(200, 0, 0, 0), pad)
+            lines.forEachIndexed { index, credit ->
+                c.text(credit, l + pad, top + pad + index * lineHeight,
+                    TextStyle(fs, Colors.WHITE), HAlign.LEFT, VAlign.TOP)
+            }
+        } else {
+            val message = tiles?.message(style)
+            if (!message.isNullOrBlank()) {
+                val fs = minOf(max(8f,size * 0.05f), size * 0.85f / c.textWidth(message,1f).coerceAtLeast(1f))
+                c.fillRect(rect.left, cy + half * 0.36f, rect.right, cy + half * 0.36f + fs * 2, Colors.argb(220,0,0,0))
+                c.text(message, cx, cy + half * 0.36f + fs, TextStyle(fs, Colors.WHITE), HAlign.CENTER, VAlign.MIDDLE)
+            }
         }
         c.restore()
     }

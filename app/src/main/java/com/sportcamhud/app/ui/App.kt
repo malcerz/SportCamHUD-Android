@@ -33,6 +33,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
@@ -63,6 +65,10 @@ private val HudColors = darkColorScheme(
     secondary = Color(0xFFDC3232),
     background = Color(0xFF101418),
     surface = Color(0xFF161C22),
+    onSurface = Color(0xFFE7EDF3),
+    onBackground = Color(0xFFE7EDF3),
+    onSurfaceVariant = Color(0xFFBBC7D0),
+    onPrimary = Color(0xFF001F22),
 )
 
 @Composable
@@ -111,7 +117,8 @@ fun SportCamHudApp(vm: HudViewModel) {
                             onFullScreenEdit = { fullscreenEdit = true })
                     }
                     Box(Modifier.width(1.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant))
-                    Column(Modifier.weight(1f).fillMaxHeight()) {
+                    Surface(Modifier.weight(1f).fillMaxHeight(), color = MaterialTheme.colorScheme.surface, contentColor = MaterialTheme.colorScheme.onSurface) {
+                    Column(Modifier.fillMaxSize()) {
                         if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                         if (tab != 1) StatusBar(vm)
                         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -122,6 +129,7 @@ fun SportCamHudApp(vm: HudViewModel) {
                                 else -> SettingsTab(vm, onConnectGarmin = { showGarminLogin = true })
                             }
                         }
+                    }
                     }
                 }
                 // A narrow bottom-edge gesture target remains even when the bar is hidden.
