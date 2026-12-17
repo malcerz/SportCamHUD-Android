@@ -1,6 +1,9 @@
 package com.sportcamhud.app.ui
 
 import android.content.Intent
+import android.app.Activity
+import android.content.res.Configuration
+import android.view.Display
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -16,6 +19,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.foundation.layout.Column
@@ -102,7 +107,13 @@ fun SportCamHudApp(vm: HudViewModel) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background,
             contentColor = MaterialTheme.colorScheme.onBackground) {
             BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding()) {
-                val window = WindowLayoutPolicy.resolve(maxWidth.value, maxHeight.value)
+                val context = LocalContext.current
+                val view = LocalView.current
+                val desktopMode = (LocalConfiguration.current.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_DESK
+                val externalDisplay = view.display?.displayId?.let { it != Display.DEFAULT_DISPLAY } == true
+                val multiWindow = (context as? Activity)?.isInMultiWindowMode == true
+                val window = WindowLayoutPolicy.resolve(maxWidth.value, maxHeight.value,
+                    preferVisibleNavigation = desktopMode || externalDisplay || multiWindow)
                 val hideNav = window.hideNavigation
                 BackHandler(enabled = hideNav && landscapeNav) { landscapeNav = false }
 

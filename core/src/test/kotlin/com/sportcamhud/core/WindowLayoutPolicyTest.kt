@@ -19,6 +19,7 @@ class WindowLayoutPolicyTest {
         val landscape = WindowLayoutPolicy.resolve(800f,360f)
         assertTrue(landscape.sideBySide)
         assertTrue(landscape.hideNavigation)
+        assertFalse(WindowLayoutPolicy.resolve(800f,360f,preferVisibleNavigation = true).hideNavigation)
         val portrait = WindowLayoutPolicy.resolve(390f,800f)
         assertFalse(portrait.sideBySide)
         assertFalse(portrait.hideNavigation)

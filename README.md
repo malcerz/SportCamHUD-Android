@@ -5,6 +5,13 @@
 Port windowsowej aplikacji (PySide6) nakładającej telemetrię na nagrania z kamer sportowych.
 Kotlin + Jetpack Compose, minSdk 26 (Android 8.0), eksport przez Media3 Transformer.
 
+## Ready For / Smart Connect i okna desktopowe (1.6.2)
+
+- Rozmieszczenie paneli zależy od faktycznej szerokości i wysokości okna, nie od orientacji telefonu.
+- Szerokie okno: podgląd po lewej, przewijany panel Projekt / Wskaźniki / Eksport / Ustawienia po prawej. Na ekranie zewnętrznym i w trybie wielookienkowym nawigacja pozostaje widoczna.
+- Wąskie okno: przy braku MP4 wszystkie kontrolki są dostępne bez pustego podglądu; po wczytaniu filmu jego podgląd zajmuje najwyżej 40% dostępnej wysokości.
+- Na telefonie w typowym trybie poziomym pozostaje wysuwany dolny pasek.
+
 ## Jak zbudować
 
 1. Otwórz katalog `android-app` w Android Studio (Narwhal lub nowszym) i poczekaj na synchronizację Gradle.

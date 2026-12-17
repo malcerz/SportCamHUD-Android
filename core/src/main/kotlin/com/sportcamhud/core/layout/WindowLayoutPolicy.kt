@@ -7,10 +7,10 @@ import kotlin.math.max
 object WindowLayoutPolicy {
     data class Mode(val sideBySide: Boolean, val hideNavigation: Boolean)
 
-    fun resolve(width: Float, height: Float): Mode {
+    fun resolve(width: Float, height: Float, preferVisibleNavigation: Boolean = false): Mode {
         val sideBySide = width >= 600f && (width >= height * 1.15f || width >= 840f)
         // Tall/wide desktop and tablet windows retain visible mouse-clickable tabs.
-        return Mode(sideBySide, sideBySide && height < 480f && width < 1000f)
+        return Mode(sideBySide, !preferVisibleNavigation && sideBySide && height < 480f && width < 1000f)
     }
 
     fun previewWidth(width: Float, height: Float, aspect: Float): Float {
