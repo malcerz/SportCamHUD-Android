@@ -37,7 +37,7 @@ import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun ExportTab(vm: HudViewModel) {
+fun ExportTab(vm: HudViewModel, onOpenProject: () -> Unit = {}) {
     val context = LocalContext.current
     val v = vm.video
     val askStorage = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
@@ -47,6 +47,7 @@ fun ExportTab(vm: HudViewModel) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (v == null) {
             Text("Najpierw wybierz film w zakładce Projekt.")
+            Button(onClick = onOpenProject) { Text("Przejdź do projektu") }
             return@Column
         }
         Text(vm.cameraStatus, style = MaterialTheme.typography.bodySmall)
@@ -70,7 +71,7 @@ fun ExportTab(vm: HudViewModel) {
             enabled = !vm.exporting,
         )
         Text("Rozdzielczość filmu wynikowego")
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(0 to "Oryginalna", 1080 to "1080p", 720 to "720p").forEach { (px, label) ->
                 FilterChip(
                     selected = vm.exportShortSide == px,

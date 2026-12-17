@@ -69,7 +69,7 @@ fun PreviewPane(
     val v = vm.video
     if (v == null) {
         Box(
-            Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color.Black),
+            (if (splitPane || fullscreen) Modifier.fillMaxSize() else Modifier.fillMaxWidth().heightIn(max = 160.dp).aspectRatio(16f / 9f)).background(Color.Black),
             contentAlignment = Alignment.Center,
         ) { Text("Wybierz film w zakładce Projekt", color = Color.LightGray) }
         return
@@ -241,7 +241,7 @@ fun PreviewPane(
                 enabled = !vm.busy && !vm.exporting,
                 modifier = Modifier.weight(1f),
             )
-            Text(formatMs(projectPosition) + " / " + formatMs(vm.projectDurationMs), style = MaterialTheme.typography.bodySmall)
+            Text(formatMs(projectPosition) + " / " + formatMs(vm.projectDurationMs), color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
         }
     }
 }
