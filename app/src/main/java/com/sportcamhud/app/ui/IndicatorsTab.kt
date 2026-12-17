@@ -103,7 +103,8 @@ fun IndicatorsTab(vm: HudViewModel, onFullScreenEdit: () -> Unit = {}, inline: B
         return
     }
 
-    Column(Modifier.fillMaxSize()) {
+    LazyColumn(Modifier.fillMaxSize()) {
+        item {
         FlowRow(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box {
                 OutlinedButton(onClick = { addMenu = true }) { Text("Dodaj wskaźnik") }
@@ -144,8 +145,8 @@ fun IndicatorsTab(vm: HudViewModel, onFullScreenEdit: () -> Unit = {}, inline: B
                 }
             }
         }
-        LazyColumn(Modifier.fillMaxSize()) {
-            items(vm.layout.indicators.values.toList(), key = { it.key }) { cfg ->
+        }
+        items(vm.layout.indicators.values.toList(), key = { it.key }) { cfg ->
                 val selected = vm.selectedKey == cfg.key
                 Row(
                     Modifier.fillMaxWidth()
@@ -165,7 +166,6 @@ fun IndicatorsTab(vm: HudViewModel, onFullScreenEdit: () -> Unit = {}, inline: B
                     Switch(checked = cfg.enabled, onCheckedChange = { vm.updateIndicator(cfg.with("enabled", it)) })
                 }
             }
-        }
     }
 
     editing?.let { key ->
