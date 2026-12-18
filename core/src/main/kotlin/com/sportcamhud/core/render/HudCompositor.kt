@@ -28,11 +28,13 @@ class HudCompositor(private val caches: RenderCaches = RenderCaches()) {
         val ordered = layout.indicators.values.filter { it.enabled }.sortedBy { if (it.form == "map" || it.form == "static_map") 0 else 1 }
         for (cfg in ordered) {
             try {
+                canvas.selectFont(if (cfg.form == "map" || cfg.form == "static_map") "Arial" else layout.fontFor(cfg))
                 renderOne(ctx, cfg, frame)
             } catch (e: Exception) {
                 // One broken indicator must never break the whole frame (or an export).
             }
         }
+        canvas.selectFont("Arial")
     }
 
     data class Bound(val field: String?, val value: Double?, val unit: String, val label: String, val decimals: Int)

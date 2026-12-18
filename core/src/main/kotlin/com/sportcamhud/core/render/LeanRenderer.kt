@@ -94,7 +94,24 @@ object LeanRenderer {
             }
         }
 
-        if (cfg.string("graphic", "bike").lowercase() != "none") {
+        val graphic = cfg.string("graphic", "bike").trim()
+        val path = listOf("graphic_path", "custom_graphic_path", "image_path")
+            .firstNotNullOfOrNull { key -> cfg.string(key, "").takeIf { it.isNotBlank() } }
+        val image = if (graphic.equals("none", true)) null else
+            c.leanImage(path ?: if (graphic.equals("bike", true)) "rower_ico.png" else graphic)
+        if (image != null) {
+            val scale = g / max(image.width, image.height).coerceAtLeast(1)
+            val gw = image.width * scale
+            val gh = image.height * scale
+            val left = cx - gw / 2
+            val gTop = centerY - gh / 2
+            val px = left + cfg.double("pivot_x", 0.5).coerceIn(0.0, 1.0).toFloat() * gw
+            val py = gTop + cfg.double("pivot_y", 1.0).coerceIn(0.0, 1.0).toFloat() * gh
+            c.save()
+            c.rotate(-angle.toFloat(), px, py)
+            c.image(image, left, gTop, left + gw, gTop + gh)
+            c.restore()
+        } else if (graphic.equals("beam", true) && path == null) {
             val marker = Colors.parse(cfg.string("marker_color", "#FFFFFF")) ?: white
             val w = max(24f * k, g)
             val h = max(12f * k, g * 0.35f)

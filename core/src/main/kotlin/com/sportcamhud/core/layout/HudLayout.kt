@@ -70,6 +70,9 @@ class HudLayout(
     val global: JsonObject = JsonObject(mapOf("text_outline" to JsonPrimitive(3))),
     val extra: JsonObject = JsonObject(emptyMap()),
 ) {
+    val font: String get() = (global["font"] as? JsonPrimitive)?.contentOrNull?.ifBlank { "Arial" } ?: "Arial"
+    fun fontFor(cfg: IndicatorConfig): String = cfg.string("font", "").ifBlank { font }
+
     val textOutline: Int get() = (global["text_outline"] as? JsonPrimitive)?.intOrNull ?: 3
 
     fun replace(cfg: IndicatorConfig): HudLayout {

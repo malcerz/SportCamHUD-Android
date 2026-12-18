@@ -23,7 +23,7 @@ class AndroidHudImage(val bitmap: Bitmap) : HudImage {
  * [HudCanvas] on top of android.graphics.Canvas. The same instance type draws the
  * live preview (scaled view canvas) and every exported video frame (overlay bitmap).
  */
-class AndroidHudCanvas(private var canvas: Canvas, override val width: Int, override val height: Int) : HudCanvas {
+class AndroidHudCanvas(private var canvas: Canvas, override val width: Int, override val height: Int, private val assets: HudAssets? = null) : HudCanvas {
 
     private val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeJoin = Paint.Join.ROUND }
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
@@ -41,7 +41,10 @@ class AndroidHudCanvas(private var canvas: Canvas, override val width: Int, over
     private val path = Path()
     private val rectF = RectF()
     private val bounds = Rect()
-    private val capCache = HashMap<Float, Float>()
+    private val capCache = HashMap<Pair<Typeface, Float>, Float>()
+    private var family = "Arial"
+    override fun selectFont(family: String) { this.family = family }
+    override fun leanImage(name: String): HudImage? = assets?.icon(name)
 
     /** Lets one canvas wrapper be reused for every frame of an export. */
     fun reset(newCanvas: Canvas) {
@@ -123,7 +126,8 @@ class AndroidHudCanvas(private var canvas: Canvas, override val width: Int, over
         if (cornerRadius > 0f) canvas.drawRoundRect(rectF, cornerRadius, cornerRadius, stroke) else canvas.drawRect(rectF, stroke)
     }
 
-    private fun typeface(bold: Boolean): Typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+    private fun typeface(bold: Boolean): Typeface =
+        assets?.typeface(family, bold) ?: if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
 
     override fun textWidth(text: String, sizePx: Float, bold: Boolean): Float {
         textFill.textSize = sizePx
@@ -131,11 +135,16 @@ class AndroidHudCanvas(private var canvas: Canvas, override val width: Int, over
         return textFill.measureText(text)
     }
 
-    override fun capHeight(sizePx: Float): Float = capCache.getOrPut(sizePx) {
-        textFill.textSize = sizePx
-        textFill.typeface = Typeface.DEFAULT
-        textFill.getTextBounds("H", 0, 1, bounds)
-        bounds.height().toFloat()
+    override fun capHeight(sizePx: Float): Float = capHeight(sizePx, false)
+
+    private fun capHeight(sizePx: Float, bold: Boolean): Float {
+        val tf = typeface(bold)
+        return capCache.getOrPut(tf to sizePx) {
+            textFill.textSize = sizePx
+            textFill.typeface = tf
+            textFill.getTextBounds("0", 0, 1, bounds)
+            bounds.height().toFloat().coerceAtLeast(sizePx * 0.5f)
+        }
     }
 
     override fun text(text: String, x: Float, y: Float, style: TextStyle, hAlign: HAlign, vAlign: VAlign) {
@@ -144,7 +153,7 @@ class AndroidHudCanvas(private var canvas: Canvas, override val width: Int, over
         textFill.typeface = tf
         textFill.textSize = style.sizePx
         val w = textFill.measureText(text)
-        val cap = capHeight(style.sizePx)
+        val cap = capHeight(style.sizePx, style.bold)
         val left = when (hAlign) {
             HAlign.LEFT -> x
             HAlign.CENTER -> x - w / 2f

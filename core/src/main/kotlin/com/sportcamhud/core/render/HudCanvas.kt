@@ -29,6 +29,8 @@ interface HudCanvas {
     val width: Int
     val height: Int
 
+    fun selectFont(family: String) {}
+    fun leanImage(name: String): HudImage? = null
     fun save()
     fun restore()
     fun translate(dx: Float, dy: Float)
