@@ -5,6 +5,14 @@
 Port windowsowej aplikacji (PySide6) nakładającej telemetrię na nagrania z kamer sportowych.
 Kotlin + Jetpack Compose, minSdk 26 (Android 8.0), eksport przez Media3 Transformer.
 
+## Grafiki Lean i czcionki HUD (1.6.4)
+
+- Wbudowany rower `rower_ico.png` jest identyczny z plikiem z repozytorium Windows. Przed redystrybucją potwierdź prawa do tej grafiki. Dostępne są również belka, brak grafiki i własne PNG. Punkt obrotu X/Y jest zgodny z parametrami Windows.
+- Ustawienia → Wygląd: wybór czcionki globalnej, import TTF/OTF pod nazwą rodziny Windows (np. Digital-7, Digital-7 Mono, IONA-U1) i import własnej ikony PNG pod nazwą pliku. Zasoby pozostają lokalne w aplikacji.
+- Wallpoet i Orbitron są dostępne od razu; oba fonty z Google Fonts na licencji SIL OFL (teksty licencji w assets/fonts). Digital-7 i IONA-U1 nie znajdują się w repo Windows: nie są dołączane do APK; należy zaimportować własne legalnie posiadane pliki.
+- Właściwości każdego wskaźnika pozwalają wybrać indywidualny font lub dziedziczenie globalnego. Klucze `global.font`, `indicators.*.font`, `graphic`, `graphic_path`, `pivot_x/y` zachowują semantykę Windows. Dla własnych grafik ścieżka Windows jest rozpoznawana według nazwy pliku, po lokalnym imporcie. Same zasoby nie są osadzane w JSON.
+- Podgląd i eksport używają tej samej implementacji. Na Androidzie 10+ brakujące glify korzystają z systemowego fallbacku; Arial jest zastępowany systemowym sans-serif.
+
 ## Regulowany interfejs desktopowy (1.6.3)
 
 - W Ustawienia → Wygląd można wybrać Automatyczny, Mobilny lub Desktop / Ready For. W trybie desktopowym pasek zakładek pozostaje widoczny, także w mniejszym oknie.

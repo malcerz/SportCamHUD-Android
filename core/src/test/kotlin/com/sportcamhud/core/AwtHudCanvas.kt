@@ -38,6 +38,12 @@ class AwtHudCanvas(val image: BufferedImage) : HudCanvas {
     private fun color(c: Int) = Color(c, true)
     private fun font(size: Float, bold: Boolean) = Font(Font.SANS_SERIF, if (bold) Font.BOLD else Font.PLAIN, 12).deriveFont(size)
 
+    override fun leanImage(name: String): HudImage? {
+        if (name != "rower_ico.png") return null
+        val file = java.io.File("../app/src/main/assets/icons/rower_ico.png")
+        return if (file.isFile) javax.imageio.ImageIO.read(file)?.let { Img(it) } else null
+    }
+
     override fun save() { stack.push(g); g = g.create() as Graphics2D }
     override fun restore() { g.dispose(); g = stack.pop() }
     override fun translate(dx: Float, dy: Float) = g.translate(dx.toDouble(), dy.toDouble())
