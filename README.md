@@ -5,6 +5,12 @@
 Port windowsowej aplikacji (PySide6) nakładającej telemetrię na nagrania z kamer sportowych.
 Kotlin + Jetpack Compose, minSdk 26 (Android 8.0), eksport przez Media3 Transformer.
 
+## Regulowany interfejs desktopowy (1.6.3)
+
+- W Ustawienia → Wygląd można wybrać Automatyczny, Mobilny lub Desktop / Ready For. W trybie desktopowym pasek zakładek pozostaje widoczny, także w mniejszym oknie.
+- Przeciągnij pionowy separator myszą w lewo/prawo, aby zmienić szerokość panelu. Kursor zmienia się na poziomą strzałkę, a proporcja paneli jest zapamiętywana. Domyślna szerokość panelu to około 32% dostępnego okna; można przywrócić ją w Ustawieniach.
+- Naprawiono również błąd kompilacji 1.6.2 związany z dostępem do wymiarów okna w zagnieżdżonych zakresach Compose.
+
 ## Ready For / Smart Connect i okna desktopowe (1.6.2)
 
 - Rozmieszczenie paneli zależy od faktycznej szerokości i wysokości okna, nie od orientacji telefonu.

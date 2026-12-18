@@ -43,6 +43,7 @@ import com.sportcamhud.core.garmin.GarminConnectProvider
 import com.sportcamhud.core.garmin.RemoteActivityResolver
 import com.sportcamhud.core.layout.DefaultLayout
 import com.sportcamhud.core.layout.HudLayout
+import com.sportcamhud.core.layout.WindowLayoutPolicy
 import com.sportcamhud.core.layout.IndicatorConfig
 import com.sportcamhud.core.render.HudCompositor
 import com.sportcamhud.core.render.MapRenderer
@@ -65,6 +66,27 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
     private val prefs = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private val layoutFile = File(app.filesDir, "layout.json")
     private val githubUpdater = GitHubUpdater(app)
+
+    var interfaceMode by mutableStateOf(WindowLayoutPolicy.InterfaceMode.fromPreference(prefs.getString("interface_mode", null))); private set
+    var desktopPanelFraction by mutableStateOf(prefs.getFloat("desktop_panel_fraction", WindowLayoutPolicy.DEFAULT_PANEL_FRACTION).coerceIn(0.10f, 0.65f)); private set
+
+    fun changeInterfaceMode(mode: WindowLayoutPolicy.InterfaceMode) {
+        interfaceMode = mode
+        prefs.edit().putString("interface_mode", mode.name).apply()
+    }
+
+    fun resizeDesktopPanel(windowWidth: Float, deltaDp: Float) {
+        desktopPanelFraction = WindowLayoutPolicy.resizePanel(windowWidth, desktopPanelFraction, deltaDp)
+    }
+
+    fun persistDesktopPanel() {
+        prefs.edit().putFloat("desktop_panel_fraction", desktopPanelFraction).apply()
+    }
+
+    fun resetDesktopPanel() {
+        desktopPanelFraction = WindowLayoutPolicy.DEFAULT_PANEL_FRACTION
+        persistDesktopPanel()
+    }
 
     val player: ExoPlayer = ExoPlayer.Builder(app).build()
     private val mapKeyStore = MapKeyStore(app)

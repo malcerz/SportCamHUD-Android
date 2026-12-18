@@ -2,14 +2,23 @@ package com.sportcamhud.app.ui
 
 import android.content.Intent
 import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.os.Build
+import android.view.WindowInsets
 import android.content.res.Configuration
 import android.view.Display
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerIcon
+import androidx.compose.ui.input.pointer.pointerHoverIcon
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,6 +28,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
@@ -72,6 +82,17 @@ private val HudColors = darkColorScheme(
     onPrimary = Color(0xFF001F22),
 )
 
+private fun Context.findActivity(): Activity? {
+    var current: Context = this
+    while (current is ContextWrapper) {
+        if (current is Activity) return current
+        val base = current.baseContext
+        if (base === current) break
+        current = base
+    }
+    return current as? Activity
+}
+
 @Composable
 fun SportCamHudApp(vm: HudViewModel) {
     MaterialTheme(colorScheme = HudColors) {
@@ -111,10 +132,20 @@ fun SportCamHudApp(vm: HudViewModel) {
                 val view = LocalView.current
                 val desktopMode = (LocalConfiguration.current.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_DESK
                 val externalDisplay = view.display?.displayId?.let { it != Display.DEFAULT_DISPLAY } == true
-                val multiWindow = (context as? Activity)?.isInMultiWindowMode == true
-                val window = WindowLayoutPolicy.resolve(maxWidth.value, maxHeight.value,
-                    preferVisibleNavigation = desktopMode || externalDisplay || multiWindow)
+                val multiWindow = context.findActivity()?.isInMultiWindowMode == true
+                val captionBar = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                    (view.rootWindowInsets?.getInsets(WindowInsets.Type.captionBar())?.top ?: 0) > 0
+                // Capture BoxWithConstraints values before entering nested layout scopes.
+                val windowWidth = maxWidth.value
+                val windowHeight = maxHeight.value
+                val preferDesktop = when (vm.interfaceMode) {
+                    WindowLayoutPolicy.InterfaceMode.DESKTOP -> true
+                    WindowLayoutPolicy.InterfaceMode.MOBILE -> false
+                    WindowLayoutPolicy.InterfaceMode.AUTO -> desktopMode || externalDisplay || multiWindow || captionBar
+                }
+                val window = WindowLayoutPolicy.resolve(windowWidth, windowHeight, preferDesktop)
                 val hideNav = window.hideNavigation
+                val density = LocalDensity.current.density
                 BackHandler(enabled = hideNav && landscapeNav) { landscapeNav = false }
 
                 Column(Modifier.fillMaxSize()) {
@@ -123,14 +154,38 @@ fun SportCamHudApp(vm: HudViewModel) {
                             val aspect = vm.video?.let {
                                 it.displayWidth.toFloat() / it.displayHeight.coerceAtLeast(1)
                             } ?: 16f / 9f
-                            val pictureWidth = WindowLayoutPolicy.previewWidth(
-                                maxWidth.value, maxHeight.value, aspect).dp
+                            val adjustable = !hideNav
+                            val dividerWidth = if (adjustable) WindowLayoutPolicy.SPLITTER_WIDTH else 1f
+                            val pictureWidth = if (adjustable) {
+                                (windowWidth - dividerWidth -
+                                    WindowLayoutPolicy.desktopPanelWidth(windowWidth, vm.desktopPanelFraction)).coerceAtLeast(1f).dp
+                            } else WindowLayoutPolicy.previewWidth(windowWidth, windowHeight, aspect).dp
                             Row(Modifier.fillMaxSize().padding(bottom = if (hideNav) 14.dp else 0.dp)) {
                                 Box(Modifier.width(pictureWidth).fillMaxHeight().background(Color.Black)) {
                                     PreviewPane(vm, editMode = tab == 1, splitPane = true,
                                         onFullScreenEdit = { fullscreenEdit = true })
                                 }
-                                Box(Modifier.width(1.dp).fillMaxHeight().background(MaterialTheme.colorScheme.outlineVariant))
+                                if (adjustable) {
+                                    val dragState = rememberDraggableState { delta ->
+                                        vm.resizeDesktopPanel(windowWidth, delta / density)
+                                    }
+                                    Box(
+                                        Modifier.width(dividerWidth.dp).fillMaxHeight()
+                                            .background(MaterialTheme.colorScheme.surface)
+                                            .pointerHoverIcon(PointerIcon(android.view.PointerIcon.TYPE_HORIZONTAL_DOUBLE_ARROW))
+                                            .draggable(dragState, Orientation.Horizontal,
+                                                onDragStopped = { vm.persistDesktopPanel() }),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Box(Modifier.width(2.dp).fillMaxHeight()
+                                            .background(MaterialTheme.colorScheme.outline))
+                                        Box(Modifier.width(6.dp).height(44.dp)
+                                            .background(MaterialTheme.colorScheme.primary))
+                                    }
+                                } else {
+                                    Box(Modifier.width(1.dp).fillMaxHeight()
+                                        .background(MaterialTheme.colorScheme.outlineVariant))
+                                }
                                 Surface(Modifier.weight(1f).fillMaxHeight(),
                                     color = MaterialTheme.colorScheme.surface,
                                     contentColor = MaterialTheme.colorScheme.onSurface) {

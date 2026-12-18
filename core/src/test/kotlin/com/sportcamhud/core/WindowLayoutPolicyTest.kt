@@ -15,6 +15,25 @@ class WindowLayoutPolicyTest {
         }
     }
 
+    @Test fun desktopSplitterClampsAndResizesBothPanes() {
+        val w = 1200f
+        val initial = WindowLayoutPolicy.DEFAULT_PANEL_FRACTION
+        val before = WindowLayoutPolicy.desktopPanelWidth(w, initial)
+        assertTrue(before >= 320f)
+        val wider = WindowLayoutPolicy.resizePanel(w, initial, -100f)
+        assertEquals(before + 100f, WindowLayoutPolicy.desktopPanelWidth(w, wider), 0.01f)
+        val narrow = WindowLayoutPolicy.resizePanel(w, wider, 10000f)
+        assertEquals(320f, WindowLayoutPolicy.desktopPanelWidth(w, narrow), 0.01f)
+        val wide = WindowLayoutPolicy.resizePanel(w, narrow, -10000f)
+        assertTrue(WindowLayoutPolicy.desktopPanelWidth(w, wide) <= (w - WindowLayoutPolicy.SPLITTER_WIDTH) * 0.65f + 0.01f)
+        for (width in listOf(600f, 800f, 1600f)) {
+            val available = width - WindowLayoutPolicy.SPLITTER_WIDTH
+            val panel = WindowLayoutPolicy.desktopPanelWidth(width, initial)
+            assertTrue(panel >= minOf(320f, available * 0.40f))
+            assertTrue(available - panel >= available * 0.35f - 0.01f)
+        }
+    }
+
     @Test fun phoneLandscapeKeepsGestureAndPortraitKeepsControls() {
         val landscape = WindowLayoutPolicy.resolve(800f,360f)
         assertTrue(landscape.sideBySide)

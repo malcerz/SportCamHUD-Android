@@ -10,6 +10,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
+import com.sportcamhud.core.layout.WindowLayoutPolicy
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -82,6 +84,15 @@ fun SettingsTab(vm: HudViewModel, onConnectGarmin: () -> Unit) {
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp)) {
                 Text("Wygląd", style = MaterialTheme.typography.titleMedium)
+                Text("Tryb interfejsu")
+                WindowLayoutPolicy.InterfaceMode.entries.forEach { mode ->
+                    FilterChip(selected = vm.interfaceMode == mode,
+                        onClick = { vm.changeInterfaceMode(mode) },
+                        label = { Text(mode.label) })
+                }
+                Text("Desktop: stałe menu i regulowana szerokość prawego panelu.",
+                    style = MaterialTheme.typography.bodySmall)
+                OutlinedButton(onClick = vm::resetDesktopPanel) { Text("Reset szerokości panelu") }
                 Text("Obrys tekstu: ${vm.layout.textOutline}")
                 Slider(
                     value = vm.layout.textOutline.toFloat(),
