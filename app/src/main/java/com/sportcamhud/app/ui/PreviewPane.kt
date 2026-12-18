@@ -90,7 +90,7 @@ fun PreviewPane(
     val frame = remember(position, vm.timeline, vm.clipStartMs, vm.clipEndMs) { vm.frameAt(position) }
     val vw = v.displayWidth
     val vh = v.displayHeight
-    val holder = remember(vw, vh) { arrayOfNulls<AndroidHudCanvas>(1) }
+    val holder = remember(vw, vh, vm.assetRevision) { arrayOfNulls<AndroidHudCanvas>(1) }
 
     var zoom by remember(v.uri, editMode, fullscreen) { mutableStateOf(1f) }
     var pan by remember(v.uri, editMode, fullscreen) { mutableStateOf(Offset.Zero) }
@@ -192,7 +192,7 @@ fun PreviewPane(
                     val nc = c.nativeCanvas
                     nc.save()
                     nc.scale(size.width / vw, size.height / vh)
-                    val hud = holder[0]?.also { it.reset(nc) } ?: AndroidHudCanvas(nc, vw, vh).also { holder[0] = it }
+                    val hud = holder[0]?.also { it.reset(nc) } ?: AndroidHudCanvas(nc, vw, vh, vm.hudAssets).also { holder[0] = it }
                     vm.previewCompositor.render(hud, vw, vh, layout, frame, vm.tiles)
                     nc.restore()
                 }

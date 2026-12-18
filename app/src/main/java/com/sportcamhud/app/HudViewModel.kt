@@ -28,6 +28,7 @@ import com.sportcamhud.app.export.BenchmarkResult
 import com.sportcamhud.app.garmin.KeystoreTokenStore
 import com.sportcamhud.app.garmin.MapKeyStore
 import com.sportcamhud.app.render.AndroidHudCanvas
+import com.sportcamhud.app.render.HudAssets
 import com.sportcamhud.app.render.TileCache
 import com.sportcamhud.app.video.VideoInfo
 import com.sportcamhud.app.update.AvailableUpdate
@@ -86,6 +87,37 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
     fun resetDesktopPanel() {
         desktopPanelFraction = WindowLayoutPolicy.DEFAULT_PANEL_FRACTION
         persistDesktopPanel()
+    }
+
+    val hudAssets = HudAssets(app)
+    var fontNames by mutableStateOf(hudAssets.fontNames()); private set
+    var iconNames by mutableStateOf(hudAssets.iconNames()); private set
+    var assetRevision by mutableIntStateOf(0); private set
+    var assetMessage by mutableStateOf(""); private set
+
+    fun importHudAsset(uri: Uri, name: String, font: Boolean) {
+        if (exporting) return
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    if (font) hudAssets.importFont(uri, name) else hudAssets.importIcon(uri, name)
+                }
+                fontNames = hudAssets.fontNames()
+                iconNames = hudAssets.iconNames()
+                assetRevision++
+                previewCompositor.invalidate()
+                assetMessage = "Zaimportowano: $name"
+            } catch (e: Exception) {
+                assetMessage = "Import nieudany: ${e.message}"
+            }
+        }
+    }
+
+    fun changeHudFont(name: String) {
+        val g = kotlinx.serialization.json.JsonObject(layout.global + ("font" to kotlinx.serialization.json.JsonPrimitive(name)))
+        layout = HudLayout(LinkedHashMap(layout.indicators), g, layout.extra)
+        previewCompositor.invalidate()
+        persistLayout(layout)
     }
 
     val player: ExoPlayer = ExoPlayer.Builder(app).build()
@@ -761,7 +793,7 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
             // and runs OverlayEffect; only the indicators are omitted.
             if (mode == BenchmarkMode.FULL_OVERLAY) {
                 val c = hudCanvas?.also { it.reset(canvas) }
-                    ?: AndroidHudCanvas(canvas, w, h).also { hudCanvas = it }
+                    ?: AndroidHudCanvas(canvas, w, h, hudAssets).also { hudCanvas = it }
                 if (firstPtsUs == null) firstPtsUs = ptsUs
                 val relativeUs = if (normalizePts) ptsUs - (firstPtsUs ?: ptsUs) else ptsUs
                 val posMs = clipStart + relativeUs.coerceAtLeast(0L) / 1000

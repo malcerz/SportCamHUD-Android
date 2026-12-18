@@ -94,7 +94,7 @@ fun IndicatorsTab(vm: HudViewModel, onFullScreenEdit: () -> Unit = {}, inline: B
                     Text(indicatorName(selected), Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
                     TextButton(onClick = { vm.selectedKey = null }) { Text("Lista") }
                 }
-                IndicatorProperties(selected, { vm.updateIndicator(it) }, Modifier.weight(1f))
+                IndicatorProperties(vm, selected, { vm.updateIndicator(it) }, Modifier.weight(1f))
                 if (selected.key !in BUILTIN_NAMES) {
                     TextButton(onClick = { vm.removeIndicator(selected.key) }) { Text("Usuń") }
                 }
@@ -171,6 +171,7 @@ fun IndicatorsTab(vm: HudViewModel, onFullScreenEdit: () -> Unit = {}, inline: B
     editing?.let { key ->
         vm.layout.indicators[key]?.let { cfg ->
             IndicatorEditor(
+                vm = vm,
                 cfg = cfg,
                 onChange = { vm.updateIndicator(it) },
                 onDelete = if (key !in BUILTIN_NAMES) ({ vm.removeIndicator(key); editing = null }) else null,
@@ -183,6 +184,7 @@ fun IndicatorsTab(vm: HudViewModel, onFullScreenEdit: () -> Unit = {}, inline: B
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun IndicatorEditor(
+    vm: HudViewModel,
     cfg: IndicatorConfig,
     onChange: (IndicatorConfig) -> Unit,
     onDelete: (() -> Unit)?,
@@ -192,7 +194,7 @@ private fun IndicatorEditor(
         onDismissRequest = onClose,
         title = { Text(indicatorName(cfg)) },
         text = {
-            IndicatorProperties(cfg, onChange)
+            IndicatorProperties(vm, cfg, onChange)
         },
         confirmButton = { TextButton(onClick = onClose) { Text("Gotowe") } },
         dismissButton = { if (onDelete != null) TextButton(onClick = onDelete) { Text("Usuń") } },
@@ -201,7 +203,7 @@ private fun IndicatorEditor(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun IndicatorProperties(cfg: IndicatorConfig, onChange: (IndicatorConfig) -> Unit, modifier: Modifier = Modifier) {
+private fun IndicatorProperties(vm: HudViewModel, cfg: IndicatorConfig, onChange: (IndicatorConfig) -> Unit, modifier: Modifier = Modifier) {
             Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 LabeledSwitch("Włączony", cfg.enabled) { onChange(cfg.with("enabled", it)) }
                 if (cfg.form == "map" || cfg.form == "static_map") {
@@ -251,7 +253,10 @@ private fun IndicatorProperties(cfg: IndicatorConfig, onChange: (IndicatorConfig
                 } else {
                     SliderProp("Rozmiar", cfg.double("size", 10.0), 1.0, 60.0) { onChange(cfg.with("size", it)) }
                 }
-                if (form != "map") SliderProp("Czcionka", cfg.double("font_size", 1.8), 0.5, 10.0) { onChange(cfg.with("font_size", it)) }
+                if (form !in setOf("map", "static_map")) HudFontPicker(
+                    cfg.string("font", ""), vm.fontNames, inherit = true,
+                ) { onChange(cfg.with("font", it)) }
+                if (form != "map") SliderProp("Rozmiar czcionki", cfg.double("font_size", 1.8), 0.5, 10.0) { onChange(cfg.with("font_size", it)) }
 
                 Text("Obrót")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -325,10 +330,23 @@ private fun IndicatorProperties(cfg: IndicatorConfig, onChange: (IndicatorConfig
                         SliderProp("Wygładzanie [s]", cfg.double("lean_smoothing_s", 0.0), 0.0, 5.0) { onChange(cfg.with("lean_smoothing_s", it)) }
                         Text("Grafika")
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            for ((gname, n) in listOf("bike" to "Rower", "none" to "Brak")) {
-                                FilterChip(selected = cfg.string("graphic", "bike") == gname, onClick = { onChange(cfg.with("graphic", gname)) }, label = { Text(n) })
+                            val custom = listOf("graphic_path", "custom_graphic_path", "image_path")
+                                .firstNotNullOfOrNull { cfg.string(it, "").takeIf { path -> path.isNotBlank() } }
+                            val selectedIcon = custom?.replace('\\', '/')?.substringAfterLast('/')
+                            for ((gname, n) in listOf("bike" to "Rower Windows", "beam" to "Belka", "none" to "Brak")) {
+                                FilterChip(selected = custom == null && cfg.string("graphic", "bike") == gname,
+                                    onClick = { onChange(cfg.withAll(mapOf("graphic" to gname, "graphic_path" to "", "custom_graphic_path" to "", "image_path" to ""))) }, label = { Text(n) })
                             }
+                            for (name in vm.iconNames.filter { it != "rower_ico.png" }) {
+                                FilterChip(selected = selectedIcon == name,
+                                    onClick = { onChange(cfg.withAll(mapOf("graphic" to "bike", "graphic_path" to name, "custom_graphic_path" to "", "image_path" to ""))) }, label = { Text(name) })
+                            }
+                            if (selectedIcon != null && selectedIcon !in vm.iconNames)
+                                Text("Brak ikony: $selectedIcon. Zaimportuj PNG w Ustawieniach.")
                         }
+                        SliderProp("Punkt obrotu X", cfg.double("pivot_x", 0.5), 0.0, 1.0) { onChange(cfg.with("pivot_x", it)) }
+                        SliderProp("Punkt obrotu Y", cfg.double("pivot_y", 1.0), 0.0, 1.0) { onChange(cfg.with("pivot_y", it)) }
+                        Text("Własne ikony PNG: Ustawienia → Wygląd", style = MaterialTheme.typography.bodySmall)
                         LabeledSwitch("Linia 0°", cfg.bool("show_reference", true)) { onChange(cfg.with("show_reference", it)) }
                         LabeledSwitch("Podziałka", cfg.bool("show_ticks", true)) { onChange(cfg.with("show_ticks", it)) }
                         LabeledSwitch("Pokaż wartość", cfg.bool("show_value", true)) { onChange(cfg.with("show_value", it)) }

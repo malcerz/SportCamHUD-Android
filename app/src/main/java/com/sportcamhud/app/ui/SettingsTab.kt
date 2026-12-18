@@ -1,5 +1,7 @@
 package com.sportcamhud.app.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -93,6 +95,27 @@ fun SettingsTab(vm: HudViewModel, onConnectGarmin: () -> Unit) {
                 Text("Desktop: stałe menu i regulowana szerokość prawego panelu.",
                     style = MaterialTheme.typography.bodySmall)
                 OutlinedButton(onClick = vm::resetDesktopPanel) { Text("Reset szerokości panelu") }
+                Text("Czcionka globalna HUD")
+                HudFontPicker(vm.layout.font, vm.fontNames, onChange = vm::changeHudFont)
+                var fontAlias by remember { mutableStateOf("Digital-7") }
+                val fontPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
+                    it?.let { uri -> vm.importHudAsset(uri, fontAlias, font = true) }
+                }
+                OutlinedTextField(fontAlias, { fontAlias = it }, singleLine = true,
+                    label = { Text("Nazwa rodziny z Windows") }, modifier = Modifier.fillMaxWidth())
+                OutlinedButton(onClick = { fontPicker.launch(arrayOf("*/*")) }, enabled = fontAlias.isNotBlank() && !vm.exporting) {
+                    Text("Importuj font TTF / OTF")
+                }
+                var iconAlias by remember { mutableStateOf("rower2.png") }
+                val iconPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
+                    it?.let { uri -> vm.importHudAsset(uri, iconAlias, font = false) }
+                }
+                OutlinedTextField(iconAlias, { iconAlias = it }, singleLine = true,
+                    label = { Text("Nazwa pliku ikony Lean") }, modifier = Modifier.fillMaxWidth())
+                OutlinedButton(onClick = { iconPicker.launch(arrayOf("image/png")) }, enabled = iconAlias.isNotBlank() && !vm.exporting) {
+                    Text("Importuj ikonę PNG")
+                }
+                if (vm.assetMessage.isNotBlank()) Text(vm.assetMessage)
                 Text("Obrys tekstu: ${vm.layout.textOutline}")
                 Slider(
                     value = vm.layout.textOutline.toFloat(),
