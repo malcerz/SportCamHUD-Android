@@ -3,6 +3,7 @@ package com.sportcamhud.app.ui
 import androidx.annotation.OptIn
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
@@ -17,7 +18,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -57,6 +60,7 @@ import com.sportcamhud.core.render.IndicatorPlacement
  * Video with the live HUD on top. The HUD is drawn at the video's own resolution and
  * scaled into the view, so the preview matches the exported film exactly.
  */
+@kotlin.OptIn(ExperimentalMaterial3Api::class)
 @OptIn(UnstableApi::class)
 @Composable
 fun PreviewPane(
@@ -235,11 +239,47 @@ fun PreviewPane(
             TextButton(onClick = { if (vm.player.isPlaying) vm.player.pause() else vm.player.play() }) {
                 Text(if (playing) "⏸" else "▶")
             }
+            val sliderInteraction = remember { MutableInteractionSource() }
+            val total = vm.projectDurationMs
+            val ranges = if (vm.hasTrimmedRange && total > 0) vm.projectTrimRanges else emptyList()
             Slider(
-                value = if (vm.projectDurationMs > 0) (projectPosition.toFloat() / vm.projectDurationMs).coerceIn(0f, 1f) else 0f,
-                onValueChange = { vm.seekProject((it * vm.projectDurationMs).toLong()) },
+                value = if (total > 0) (projectPosition.toFloat() / total).coerceIn(0f, 1f) else 0f,
+                onValueChange = { vm.seekProject((it * total).toLong()) },
                 enabled = !vm.busy && !vm.exporting,
                 modifier = Modifier.weight(1f),
+                interactionSource = sliderInteraction,
+                track = { state ->
+                    // Drawn in the track slot so fractions line up exactly with the thumb.
+                    Box {
+                        SliderDefaults.Track(sliderState = state, enabled = !vm.busy && !vm.exporting)
+                        if (ranges.isNotEmpty()) Canvas(Modifier.matchParentSize()) {
+                            val w = size.width
+                            val h = size.height
+                            val dim = Color.Black.copy(alpha = 0.55f)
+                            val mark = Color(0xFFFFC107)
+                            val stroke = 2.dp.toPx()
+                            // Darken everything outside the export ranges.
+                            var cursor = 0f
+                            for ((a, b) in ranges) {
+                                val x0 = a.toFloat() / total * w
+                                val x1 = b.toFloat() / total * w
+                                if (x0 > cursor) drawRect(dim, Offset(cursor, 0f), Size(x0 - cursor, h))
+                                cursor = maxOf(cursor, x1)
+                            }
+                            if (cursor < w) drawRect(dim, Offset(cursor, 0f), Size(w - cursor, h))
+                            // Amber bar below the track plus start/end ticks for each range.
+                            for ((a, b) in ranges) {
+                                if (b <= a) continue
+                                val x0 = a.toFloat() / total * w
+                                val x1 = b.toFloat() / total * w
+                                val y = h + 3.dp.toPx()
+                                drawLine(mark, Offset(x0, y), Offset(x1, y), strokeWidth = stroke)
+                                drawLine(mark, Offset(x0, -2.dp.toPx()), Offset(x0, y), strokeWidth = stroke)
+                                drawLine(mark, Offset(x1, -2.dp.toPx()), Offset(x1, y), strokeWidth = stroke)
+                            }
+                        }
+                    }
+                },
             )
             Text(formatMs(projectPosition) + " / " + formatMs(vm.projectDurationMs), color = Color.LightGray, style = MaterialTheme.typography.bodySmall)
         }

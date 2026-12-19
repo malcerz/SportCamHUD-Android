@@ -64,8 +64,17 @@ fun ExportTab(vm: HudViewModel, onOpenProject: () -> Unit = {}) {
         RangeSlider(
             value = vm.clipStartMs.toFloat()..vm.clipEndMs.toFloat().coerceAtLeast(vm.clipStartMs.toFloat()),
             onValueChange = { r ->
-                vm.clipStartMs = r.start.toLong()
-                vm.clipEndMs = r.endInclusive.toLong()
+                val start = r.start.toLong()
+                val end = r.endInclusive.toLong()
+                // Follow whichever handle moved, so the preview shows the cut frame.
+                val edge = when {
+                    start != vm.clipStartMs -> start
+                    end != vm.clipEndMs -> end
+                    else -> null
+                }
+                vm.clipStartMs = start
+                vm.clipEndMs = end
+                edge?.let { vm.previewClipEdge(it) }
             },
             valueRange = 0f..v.durationMs.toFloat().coerceAtLeast(1f),
             enabled = !vm.exporting,
