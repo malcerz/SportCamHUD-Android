@@ -176,6 +176,30 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
         end - start
     }
 
+    /** Selected export ranges mapped onto the full project timeline used by the preview seek bar. */
+    val projectTrimRanges: List<Pair<Long, Long>> get() {
+        var offset = 0L
+        return videos.map { info ->
+            val (start, end) = trimFor(info)
+            (offset + start to offset + end).also { offset += info.durationMs }
+        }
+    }
+
+    /** True when at least one clip is trimmed, so the preview should mark the export range. */
+    val hasTrimmedRange: Boolean get() = videos.any { info ->
+        trimFor(info).let { (a, b) -> a > 0L || b < info.durationMs }
+    }
+
+    /** Show the frame at a trim edge in the preview while its handle is dragged. */
+    fun previewClipEdge(positionMs: Long) {
+        if (busy || exporting) return
+        val v = video ?: return
+        player.pause()
+        val index = videos.indexOfFirst { it.uri == v.uri }
+        val ms = positionMs.coerceIn(0L, v.durationMs)
+        if (index >= 0) player.seekTo(index, ms) else player.seekTo(ms)
+    }
+
     val projectOutputVideo: VideoInfo? get() = videos.firstOrNull { trimFor(it).let { (a,b) -> b > a } } ?: video
 
     private fun trimFor(info: VideoInfo): Pair<Long, Long> {
