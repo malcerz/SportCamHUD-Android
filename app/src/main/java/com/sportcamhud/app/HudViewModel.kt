@@ -19,6 +19,9 @@ import com.sportcamhud.app.export.HudOverlay
 import com.sportcamhud.app.export.ExportStats
 import com.sportcamhud.app.export.VideoExporter
 import com.sportcamhud.core.export.ExportNaming
+import com.sportcamhud.core.export.ProjectCuts
+import android.view.SurfaceView
+import kotlinx.coroutines.delay
 import java.time.ZoneId
 import java.time.ZoneOffset
 import com.sportcamhud.app.export.VideoCodec
@@ -151,7 +154,85 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
     var video by mutableStateOf<VideoInfo?>(null); private set
     var videos by mutableStateOf<List<VideoInfo>>(emptyList()); private set
     private val cameraCache = HashMap<Uri, Pair<CameraTelemetry?, String>>()
-    private val trims = HashMap<Uri, Pair<Long, Long>>()
+    private var cuts by mutableStateOf<Map<Uri,List<Pair<Long,Long>>>>(emptyMap())
+    private var cutHistory by mutableStateOf<List<Map<Uri,List<Pair<Long,Long>>>>>(emptyList())
+    var markA by mutableStateOf<Long?>(null); private set
+    var markB by mutableStateOf<Long?>(null); private set
+    val canUndoCut get() = cutHistory.isNotEmpty()
+    val canCut get() = markA != null && markB != null &&
+        kotlin.math.abs(markA!! - markB!!) >= 100L
+    fun markCut(isA: Boolean, position: Long) {
+        if (busy || exporting) return
+        val t = position.coerceIn(0L,projectDurationMs)
+        player.pause()
+        if (isA) markA = t else markB = t
+    }
+    fun clearMarks() { markA = null; markB = null }
+    fun cutSelected() {
+        if (busy || exporting || !canCut) return
+        val range = markA!! to markB!!
+        var offset = 0L
+        val next = cuts.toMutableMap()
+        for (info in videos) {
+            ProjectCuts.local(range,offset,info.durationMs)?.let {
+                next[info.uri] = ProjectCuts.normalize(next[info.uri].orEmpty() + listOf(it), info.durationMs)
+            }
+            offset += info.durationMs
+        }
+        if (videos.sumOf { v -> ProjectCuts.kept(next[v.uri].orEmpty(),v.durationMs).sumOf { it.second-it.first } } == 0L) {
+            status = "Nie można usunąć całego filmu."
+            return
+        }
+        if (next != cuts) {
+            cutHistory = cutHistory + listOf(cuts)
+            cuts = next
+            exportResult = null
+        }
+        clearMarks()
+        status = "Wycięto zakres. Źródłowe MP4 pozostają bez zmian."
+    }
+    fun undoCut() {
+        if (busy || exporting || cutHistory.isEmpty()) return
+        cuts = cutHistory.last()
+        cutHistory = cutHistory.dropLast(1)
+        clearMarks()
+        exportResult = null
+    }
+    fun resetCuts() {
+        if (busy || exporting) return
+        if (cuts.isNotEmpty()) cutHistory = cutHistory + listOf(cuts)
+        cuts = emptyMap()
+        clearMarks()
+        exportResult = null
+    }
+    private fun keptFor(info: VideoInfo) = ProjectCuts.kept(cuts[info.uri].orEmpty(),info.durationMs)
+    val projectCutRanges: List<Pair<Long,Long>> get() {
+        var offset = 0L
+        return videos.flatMap { info ->
+            cuts[info.uri].orEmpty().map { (a,b) -> (offset+a) to (offset+b) }
+                .also { offset += info.durationMs }
+        }
+    }
+
+    var exportPreviewEnabled by mutableStateOf(prefs.getBoolean("export_preview_enabled", true)); private set
+    var exportPreviewNotice by mutableStateOf(""); private set
+    private var previewSurface: SurfaceView? = null
+    fun changeExportPreview(enabled: Boolean) {
+        if (exporting) return
+        exportPreviewEnabled = enabled
+        prefs.edit().putBoolean("export_preview_enabled",enabled).apply()
+    }
+    fun attachExportPreview(view: SurfaceView) { previewSurface = view }
+    fun detachExportPreview(view: SurfaceView) { if (previewSurface === view) previewSurface = null }
+    private suspend fun awaitExportPreview(): SurfaceView? {
+        if (!exportPreviewEnabled) return null
+        repeat(30) {
+            previewSurface?.takeIf { it.holder.surface.isValid && it.width > 0 && it.height > 0 }?.let { return it }
+            delay(50)
+        }
+        exportPreviewNotice = "Podgląd niedostępny — eksport trwa bez podglądu."
+        return null
+    }
     private var changingPlaylist = false
     val projectDurationMs: Long get() = videos.sumOf { it.durationMs }
     val projectPositionMs: Long get() =
@@ -170,44 +251,11 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Sum of selected trim ranges. Playback presents the full source timeline for editing. */
     val projectExportDurationMs: Long get() = videos.sumOf { info ->
-        val (start, end) = trimFor(info)
-        end - start
+        keptFor(info).sumOf { it.second - it.first }
     }
+    val projectOutputVideo: VideoInfo? get() = videos.firstOrNull { keptFor(it).isNotEmpty() } ?: video
 
-    /** Selected export ranges mapped onto the full project timeline used by the preview seek bar. */
-    val projectTrimRanges: List<Pair<Long, Long>> get() {
-        var offset = 0L
-        return videos.map { info ->
-            val (start, end) = trimFor(info)
-            (offset + start to offset + end).also { offset += info.durationMs }
-        }
-    }
-
-    /** True when at least one clip is trimmed, so the preview should mark the export range. */
-    val hasTrimmedRange: Boolean get() = videos.any { info ->
-        trimFor(info).let { (a, b) -> a > 0L || b < info.durationMs }
-    }
-
-    /** Show the frame at a trim edge in the preview while its handle is dragged. */
-    fun previewClipEdge(positionMs: Long) {
-        if (busy || exporting) return
-        val v = video ?: return
-        player.pause()
-        val index = videos.indexOfFirst { it.uri == v.uri }
-        val ms = positionMs.coerceIn(0L, v.durationMs)
-        if (index >= 0) player.seekTo(index, ms) else player.seekTo(ms)
-    }
-
-    val projectOutputVideo: VideoInfo? get() = videos.firstOrNull { trimFor(it).let { (a,b) -> b > a } } ?: video
-
-    private fun trimFor(info: VideoInfo): Pair<Long, Long> {
-        val raw = if (video?.uri == info.uri) clipStartMs to clipEndMs
-            else trims[info.uri] ?: (0L to info.durationMs)
-        val start = raw.first.coerceIn(0L, info.durationMs)
-        return start to raw.second.coerceIn(start, info.durationMs)
-    }
     private var manualFit = false
     private var telemetryRevision = 0L
     private var remoteJob: Job? = null
@@ -240,7 +288,6 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
     var benchmarkProfile by mutableStateOf(""); private set
     var benchmarkResults by mutableStateOf<List<BenchmarkResult>>(emptyList()); private set
     var exportResult by mutableStateOf<Uri?>(null); private set
-    var clipStartMs by mutableLongStateOf(0L)
     /** Shorter side of the rendered film in px; 0 keeps the original size. */
     var exportShortSide by mutableIntStateOf(prefs.getInt("export_short_side", 1080)); private set
     var exportBitrateMbps by mutableIntStateOf(ExportNaming.normalizeMbps(prefs.getInt("export_bitrate_mbps", 40))); private set
@@ -260,7 +307,6 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
     }
     /** Why the previous run of the app died, shown once on launch. */
     var crashReport by mutableStateOf(CrashLog.takeReport(app))
-    var clipEndMs by mutableLongStateOf(0L)
     private var exportJob: Job? = null
 
     /** Signed APK releases from github.com/malcerz/SportCamHUD-Android. */
@@ -280,7 +326,6 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
                 if (changingPlaylist || exporting) return
                 val next = videos.getOrNull(player.currentMediaItemIndex) ?: return
                 if (next.uri != video?.uri) {
-                    video?.let { trims[it.uri] = clipStartMs to clipEndMs }
                     activateVideo(next)
                 }
             }
@@ -409,9 +454,12 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
                 if (infos.isEmpty()) { status = "Nie udało się otworzyć żadnego filmu."; return@launch }
                 if (!append) {
                     cameraCache.clear()
-                    trims.clear()
+                    cuts = emptyMap()
+                    cutHistory = emptyList()
                     if (!manualFit) clearTelemetry()
-                } else video?.let { trims[it.uri] = clipStartMs to clipEndMs }
+                }
+                clearMarks()
+                cutHistory = emptyList()
                 val newVideos = ((if (append) videos else emptyList()) + infos)
                     .distinctBy { it.uri }
                     .sortedWith(compareBy<VideoInfo> { it.creationTime ?: Long.MAX_VALUE }.thenBy { it.name })
@@ -447,9 +495,6 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
         camera = cameraData
         cameraStatus = diagnostic
         video = info
-        val trim = trims[info.uri]
-        clipStartMs = trim?.first ?: 0L
-        clipEndMs = trim?.second ?: info.durationMs
         exportResult = null
         previewCompositor.invalidate()
         rebuildTimeline()
@@ -590,27 +635,14 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
 
     private var scopedSource: TelemetryTimeline? = null
     private var scopedTimeline: TelemetryTimeline? = null
-    private var scopedStart = -1L
-    private var scopedEnd = -1L
-
-    private fun scopedPreviewTimeline(): TelemetryTimeline? {
+    fun frameAt(positionMs: Long): FrameData? {
         val source = timeline ?: return null
-        val from = clipStartMs.coerceIn(0L, source.videoDurationMs)
-        val to = clipEndMs.takeIf { it > from }?.coerceAtMost(source.videoDurationMs)
-            ?: source.videoDurationMs
-        if (source !== scopedSource || from != scopedStart || to != scopedEnd) {
-            scopedTimeline = source.forClip(from, to)
+        if (source !== scopedSource) {
+            scopedTimeline = source.forClip(0L,source.videoDurationMs)
             scopedSource = source
-            scopedStart = from
-            scopedEnd = to
             previewCompositor.invalidate()
         }
-        return scopedTimeline
-    }
-
-    fun frameAt(positionMs: Long): FrameData? {
-        val scoped = scopedPreviewTimeline() ?: return null
-        return if (positionMs in scopedStart..scopedEnd) scoped.frameAt(positionMs) else null
+        return scopedTimeline?.frameAt(positionMs)
     }
 
     // ---- Garmin Connect ----------------------------------------------------------
@@ -830,7 +862,7 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
         val v = video ?: return
         if (exporting || busy) return
         val sources = videos.ifEmpty { listOf(v) }
-        val trimsSnapshot = sources.map { info -> info to trimFor(info) }.filter { it.second.second > it.second.first }
+        val trimsSnapshot = sources.flatMap { info -> keptFor(info).map { info to it } }
         if (trimsSnapshot.isEmpty()) { status = "Wybierz niepusty fragment filmu."; return }
         val codec = selectedCodec
         val bitrateMbps = exportBitrateMbps
@@ -842,6 +874,8 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
             status = e.message
             return
         }
+        previewSurface = null
+        exportPreviewNotice = ""
         exporting = true
         exportProgress = 0
         exportStats = ExportStats()
@@ -862,7 +896,7 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
                 for ((info, trim) in trimsSnapshot) {
                     val (start, end) = trim
                     val cam = cameraCache[info.uri]?.first
-                    val tl = buildTimeline(info, cam).first.forClip(start, end)
+                    val tl = buildTimeline(info, cam).first.forClip(0L, info.durationMs)
                     probes += withContext(Dispatchers.IO) { exporter.probe(info.uri) }
                     segments += VideoExporter.Segment(
                         info.uri, start, end.takeIf { it < info.durationMs },
@@ -872,8 +906,12 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
                 val source = probes.first().copy(hdr = probes.any { it.hdr })
                 val plans = exporter.plans(source, outW, outH)
                 status = "Renderowanie ${segments.size} klipów do jednego MP4…"
+                val surface = awaitExportPreview()
                 exportResult = exporter.exportProject(segments, outputFilename, plans, codec, bitrateMbps,
-                    CrashLog::step, { exportProgress = it }, { exportStats = it })
+                    CrashLog::step, { exportProgress = it }, { exportStats = it },
+                    preview = surface, onPreviewFailed = {
+                        exportPreviewNotice = "Podgląd GPU nie działa — ponawiam eksport bez podglądu."
+                    })
                 status = "Gotowe! Jeden film zapisano w Filmy/SportCamHUD."
                 CrashLog.exportFinished("zapisano")
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -906,15 +944,17 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
             status = e.message
             return
         }
-        val start = clipStartMs.coerceIn(0L, v.durationMs)
-        val selectedEnd = clipEndMs.takeIf { it > start } ?: v.durationMs
-        val end = minOf(v.durationMs, selectedEnd, start + 12_000L)
+        val kept = keptFor(v).firstOrNull()
+        if (kept == null) { status = "Aktywny klip został wycięty."; return }
+        val start = kept.first
+        val end = minOf(kept.second, start + 12_000L)
         if (end - start < 2_000L) {
             status = "Benchmark wymaga co najmniej 2 sekund nagrania od początku wybranego fragmentu."
             return
         }
         exporting = true
         benchmarkRunning = true
+        exportPreviewNotice = ""
         benchmarkResults = emptyList()
         benchmarkProfile = "${codec.label}, ${outW}×$outH, $bitrateMbps Mbps, fragment ${end - start} ms"
         benchmarkPhase = "Przygotowanie…"

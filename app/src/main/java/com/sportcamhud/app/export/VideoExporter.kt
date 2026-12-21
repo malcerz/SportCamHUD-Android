@@ -7,6 +7,8 @@ import android.os.Build
 import android.os.Environment
 import android.os.SystemClock
 import android.provider.MediaStore
+import android.view.SurfaceView
+import androidx.media3.common.DebugViewProvider
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -184,10 +186,13 @@ class VideoExporter(private val context: Context) {
         log: (String) -> Unit,
         onProgress: (Int) -> Unit,
         onStats: (ExportStats) -> Unit,
+        preview: SurfaceView? = null,
+        onPreviewFailed: () -> Unit = {},
     ): Uri {
         require(segments.isNotEmpty() && plans.isNotEmpty())
         val out = File(context.cacheDir, "export_${System.currentTimeMillis()}.mp4")
         val errors = mutableListOf<String>()
+        var livePreview = preview
         try {
             for ((i, plan) in plans.withIndex()) {
                 log("próba ${i + 1}/${plans.size}: ${plan.label}, wyjście ${codec.label}")
@@ -196,8 +201,22 @@ class VideoExporter(private val context: Context) {
                 try {
                     // A failed Transformer may have released the previous overlay's GL texture.
                     // Give every attempt its own bitmap, compositor and GL lifetime.
-                    renderProject(segments, plan, codec, bitrateMbps,
-                        BenchmarkMode.FULL_OVERLAY, benchmark = false, out, log, onProgress, onStats)
+                    try {
+                        renderProject(segments, plan, codec, bitrateMbps,
+                            BenchmarkMode.FULL_OVERLAY, benchmark = false, out, log, onProgress, onStats, livePreview)
+                    } catch (e: ExportFailed) {
+                        if (livePreview == null) throw e
+                        // Media3's GPU debug surface is optional. Retry the SAME output
+                        // profile without it, before considering resolution/HDR fallbacks.
+                        log("Próba z podglądem nie powiodła się: ${e.message}; ponawiam bez podglądu")
+                        livePreview = null
+                        onPreviewFailed()
+                        out.delete()
+                        onProgress(0)
+                        onStats(ExportStats())
+                        renderProject(segments, plan, codec, bitrateMbps,
+                            BenchmarkMode.FULL_OVERLAY, benchmark = false, out, log, onProgress, onStats)
+                    }
                     log("render OK: ${plan.label}")
                     errors.clear()
                     break
@@ -286,6 +305,7 @@ class VideoExporter(private val context: Context) {
         log: (String) -> Unit,
         onProgress: (Int) -> Unit,
         onStats: (ExportStats) -> Unit,
+        preview: SurfaceView? = null,
     ): RenderRun {
         val frameCount = AtomicLong(0L)
         val edited = segments.map { segment ->
@@ -365,6 +385,7 @@ class VideoExporter(private val context: Context) {
             try {
                 val result = suspendCancellableCoroutine<ExportResult> { cont ->
                     val t = Transformer.Builder(context)
+                        .apply { if (preview != null && !benchmark) setDebugViewProvider(DebugViewProvider { _, _ -> preview }) }
                         // The requested codec is explicit. Media3 may fallback for encoder
                         // constraints; check the resulting MIME before accepting the export.
                         .setVideoMimeType(codec.mime)

@@ -14,8 +14,8 @@ android {
         applicationId = "com.sportcamhud.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 15
-        versionName = "1.6.5"
+        versionCode = 16
+        versionName = "1.6.6"
     }
 
     // The signing keystore is restored only on GitHub Actions runners.
