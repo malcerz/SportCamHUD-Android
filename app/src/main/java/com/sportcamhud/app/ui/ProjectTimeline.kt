@@ -13,6 +13,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -102,11 +104,21 @@ fun ProjectTimeline(vm: HudViewModel, position: Long, playing: Boolean) {
             }
             for (chapter in chapters.drop(1).dropLast(1))
                 drawLine(Color.LightGray,Offset(x(chapter),top),Offset(x(chapter),top+h),1.dp.toPx())
-            for ((mark,color) in listOf(a to Color(0xFFFFC107), b to Color(0xFFFF9E40))) {
+            val labelPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = 11.dp.toPx()
+                color = android.graphics.Color.WHITE
+                textAlign = android.graphics.Paint.Align.CENTER
+                typeface = android.graphics.Typeface.DEFAULT_BOLD
+            }
+            for ((mark,color,label) in listOf(Triple(a,Color(0xFFFFC107),"A"), Triple(b,Color(0xFFFF9E40),"B"))) {
                 if (mark != null) {
                     val mx=x(mark)
                     drawLine(color,Offset(mx,0f),Offset(mx,size.height),2.dp.toPx())
                     drawCircle(color,4.dp.toPx(),Offset(mx,top))
+                    drawIntoCanvas { c ->
+                        c.nativeCanvas.drawText(label,mx.coerceIn(pad,size.width-pad),
+                            12.dp.toPx(),labelPaint)
+                    }
                 }
             }
             drawLine(Color.White, Offset(x(current),top), Offset(x(current),size.height),2.dp.toPx())

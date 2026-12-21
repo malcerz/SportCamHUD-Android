@@ -5,6 +5,12 @@
 Port windowsowej aplikacji (PySide6) nakładającej telemetrię na nagrania z kamer sportowych.
 Kotlin + Jetpack Compose, minSdk 26 (Android 8.0), eksport przez Media3 Transformer.
 
+## Wycinanie i podgląd eksportu (1.6.6)
+
+- Na osi czasu pod podglądem przesuń pozycję, naciśnij A, przesuń pozycję i naciśnij B. Znaczniki można przeciągać palcem lub myszą. Wytnij usuwa zaznaczony odcinek z wyniku; kreskowanie pokazuje już usunięte odcinki. Cofnij i Przywróć całość pozwalają odtworzyć materiał bez zmian w źródłach.
+- Wiele cięć może obejmować granice MP4. Eksport łączy wszystkie pozostałe fragmenty w kolejności projektu, a FIT/GPMF pozostają w czasie oryginalnego nagrania. Długość wyniku jest obliczana z pozostałych fragmentów. Podgląd edycji pozostaje na osi czasu źródła, aby można było obejrzeć i przywrócić wycięcia.
+- Podczas eksportu opcjonalny podgląd pokazuje wyjście GPU Media3 z HUD, bez drugiego dekodera. Wykorzystuje eksperymentalny DebugViewProvider (Media3 1.7.1); może zmniejszać FPS. Jeżeli eksport z podglądem zgłosi błąd, aplikacja ponawia ten sam profil bez podglądu. Benchmark zawsze działa bez tej funkcji.
+
 ## Grafiki Lean i czcionki HUD (1.6.4)
 
 - Wbudowany rower `rower_ico.png` jest identyczny z plikiem z repozytorium Windows. Przed redystrybucją potwierdź prawa do tej grafiki. Dostępne są również belka, brak grafiki i własne PNG. Punkt obrotu X/Y jest zgodny z parametrami Windows.

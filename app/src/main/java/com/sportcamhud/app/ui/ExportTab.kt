@@ -21,7 +21,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -50,6 +49,26 @@ fun ExportTab(vm: HudViewModel, onOpenProject: () -> Unit = {}) {
             Button(onClick = onOpenProject) { Text("Przejdź do projektu") }
             return@Column
         }
+        if (vm.exporting) {
+            LinearProgressIndicator(progress = { vm.exportProgress / 100f }, modifier = Modifier.fillMaxWidth())
+            Text(
+                if (vm.benchmarkRunning)
+                    "Benchmark: ${vm.benchmarkPhase} — ${vm.exportProgress}%"
+                else "Renderowanie: ${vm.exportProgress}%"
+            )
+            val stats = vm.exportStats
+            Text("FPS: ${"%.1f".format(Locale.getDefault(), stats.fps)}  " +
+                "(średnio ${"%.1f".format(Locale.getDefault(), stats.averageFps)})")
+            Text("Czas do końca: ${stats.remainingSeconds?.let(::formatExportSeconds) ?: "obliczanie…"}")
+            Text("Upłynęło: ${formatExportSeconds(stats.elapsedSeconds)}, klatek: ${stats.frames}",
+                style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick = vm::cancelExport) {
+                Text(if (vm.benchmarkRunning) "Przerwij benchmark" else "Przerwij")
+            }
+            if (vm.exportPreviewNotice.isNotBlank()) Text(vm.exportPreviewNotice)
+            return@Column
+        }
+
         Text(vm.cameraStatus, style = MaterialTheme.typography.bodySmall)
         if (vm.dataset == null && vm.camera == null) {
             Text(
@@ -124,23 +143,6 @@ fun ExportTab(vm: HudViewModel, onOpenProject: () -> Unit = {}) {
             style = MaterialTheme.typography.bodySmall,
         )
 
-        if (vm.exporting) {
-            LinearProgressIndicator(progress = { vm.exportProgress / 100f }, modifier = Modifier.fillMaxWidth())
-            Text(
-                if (vm.benchmarkRunning)
-                    "Benchmark: ${vm.benchmarkPhase} — ${vm.exportProgress}%"
-                else "Renderowanie: ${vm.exportProgress}%"
-            )
-            val stats = vm.exportStats
-            Text("FPS: ${"%.1f".format(Locale.getDefault(), stats.fps)}  " +
-                "(średnio ${"%.1f".format(Locale.getDefault(), stats.averageFps)})")
-            Text("Czas do końca: ${stats.remainingSeconds?.let(::formatExportSeconds) ?: "obliczanie…"}")
-            Text("Upłynęło: ${formatExportSeconds(stats.elapsedSeconds)}, klatek: ${stats.frames}",
-                style = MaterialTheme.typography.bodySmall)
-            OutlinedButton(onClick = vm::cancelExport) {
-                Text(if (vm.benchmarkRunning) "Przerwij benchmark" else "Przerwij")
-            }
-        } else {
             Button(onClick = {
                 val needsPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
                     ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
@@ -155,7 +157,6 @@ fun ExportTab(vm: HudViewModel, onOpenProject: () -> Unit = {}) {
                     "w benchmarku audio jest wyłączone. Etap niewykonujący faktycznego transkodowania będzie oznaczony jako nieważny.",
                 style = MaterialTheme.typography.bodySmall,
             )
-        }
 
         if (vm.benchmarkResults.isNotEmpty()) {
             Text("Wyniki benchmarku — ${vm.benchmarkProfile}",

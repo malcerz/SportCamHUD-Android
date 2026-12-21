@@ -893,11 +893,16 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
                 val exporter = VideoExporter(ctx)
                 val segments = ArrayList<VideoExporter.Segment>()
                 val probes = ArrayList<VideoExporter.SourceInfo>()
+                val renderTimelines = HashMap<Uri, TelemetryTimeline>()
                 for ((info, trim) in trimsSnapshot) {
                     val (start, end) = trim
-                    val cam = cameraCache[info.uri]?.first
-                    val tl = buildTimeline(info, cam).first.forClip(0L, info.durationMs)
-                    probes += withContext(Dispatchers.IO) { exporter.probe(info.uri) }
+                    val tl = renderTimelines.getOrPut(info.uri) {
+                        val cam = cameraCache[info.uri]?.first
+                        buildTimeline(info, cam).first.forClip(0L, info.durationMs)
+                    }
+                    if (probes.size == 0 || info.uri !in segments.map { it.input }) {
+                        probes += withContext(Dispatchers.IO) { exporter.probe(info.uri) }
+                    }
                     segments += VideoExporter.Segment(
                         info.uri, start, end.takeIf { it < info.durationMs },
                         overlayFactory(start, exportLayout, tl, normalizePts = trimsSnapshot.size > 1),
