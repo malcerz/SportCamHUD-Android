@@ -59,26 +59,13 @@ fun ExportTab(vm: HudViewModel, onOpenProject: () -> Unit = {}) {
         }
 
         Text("Projekt: ${vm.videos.size} MP4 → jeden film · ${formatMs(vm.projectExportDurationMs)}")
-        Text("Fragment aktywnego klipu (${v.name}): ${formatMs(vm.clipStartMs)} – ${formatMs(vm.clipEndMs)}")
-        if (vm.videos.size > 1) Text("Zakres dotyczy aktywnego klipu. Pozostałe klipy zostaną dołączone w kolejności z Projektu.", style = MaterialTheme.typography.bodySmall)
-        RangeSlider(
-            value = vm.clipStartMs.toFloat()..vm.clipEndMs.toFloat().coerceAtLeast(vm.clipStartMs.toFloat()),
-            onValueChange = { r ->
-                val start = r.start.toLong()
-                val end = r.endInclusive.toLong()
-                // Follow whichever handle moved, so the preview shows the cut frame.
-                val edge = when {
-                    start != vm.clipStartMs -> start
-                    end != vm.clipEndMs -> end
-                    else -> null
-                }
-                vm.clipStartMs = start
-                vm.clipEndMs = end
-                edge?.let { vm.previewClipEdge(it) }
-            },
-            valueRange = 0f..v.durationMs.toFloat().coerceAtLeast(1f),
-            enabled = !vm.exporting,
-        )
+        Text("Wycinanie: znaczniki A/B i przycisk Wytnij na osi czasu pod podglądem.", style = MaterialTheme.typography.bodySmall)
+        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+            Text("Podgląd renderowanych klatek GPU", Modifier.weight(1f))
+            androidx.compose.material3.Switch(checked = vm.exportPreviewEnabled,
+                onCheckedChange = vm::changeExportPreview, enabled = !vm.exporting)
+        }
+        Text("Podgląd może obniżyć FPS. Benchmark zawsze działa bez podglądu.", style = MaterialTheme.typography.bodySmall)
         Text("Rozdzielczość filmu wynikowego")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(0 to "Oryginalna", 1080 to "1080p", 720 to "720p").forEach { (px, label) ->
@@ -158,7 +145,7 @@ fun ExportTab(vm: HudViewModel, onOpenProject: () -> Unit = {}) {
                 val needsPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.Q &&
                     ContextCompat.checkSelfPermission(context, Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
                 if (needsPermission) askStorage.launch(Manifest.permission.WRITE_EXTERNAL_STORAGE) else vm.startExport()
-            }, enabled = selected.enabled && !vm.busy) { Text(if (vm.videos.size > 1) "Połącz i renderuj jeden film z HUD" else "Renderuj film z nakładką") }
+            }, enabled = selected.enabled && !vm.busy && vm.projectExportDurationMs > 0L) { Text(if (vm.videos.size > 1) "Połącz i renderuj jeden film z HUD" else "Renderuj film z nakładką") }
             OutlinedButton(onClick = vm::startBenchmark, enabled = !vm.busy) {
                 Text("Benchmark aktywnego klipu: 3 × 12 s")
             }

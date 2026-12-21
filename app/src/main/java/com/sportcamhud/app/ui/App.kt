@@ -101,6 +101,14 @@ fun SportCamHudApp(vm: HudViewModel) {
         var fullscreenEdit by rememberSaveable { mutableStateOf(false) }
         var landscapeNav by rememberSaveable { mutableStateOf(false) }
 
+        androidx.compose.runtime.LaunchedEffect(vm.exporting) {
+            if (vm.exporting) {
+                tab = 2
+                fullscreenEdit = false
+                showGarminLogin = false
+            }
+        }
+
         if (showGarminLogin) {
             Surface(Modifier.fillMaxSize().safeDrawingPadding()) {
                 GarminLoginScreen(vm.garminAuth) { ok, msg ->
