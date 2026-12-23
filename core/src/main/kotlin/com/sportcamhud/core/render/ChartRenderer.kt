@@ -66,7 +66,7 @@ object ChartRenderer {
 
         val showY = cfg.bool("show_y_axis_values", true)
         val showX = cfg.bool("show_x_axis_values", true)
-        val dec = cfg.int("decimals", if (cfg.key.contains("speed") || field.contains("speed")) 1 else 0)
+        val dec = PresentationPrecision.resolve(cfg, field)
         val yLabels = if (showY) listOf(BarRenderer.fmt(hist.hi, dec), BarRenderer.fmt(hist.lo, dec)) else emptyList()
         val yLabelW = yLabels.maxOfOrNull { c.textWidth(it, axisFs) } ?: 0f
         val plotL = left + if (showY) yLabelW + 6 + stroke else 0f

@@ -39,7 +39,7 @@ object Fields {
         TEMPERATURE to FieldInfo("°C", "ATemp", 0),
         HEADING to FieldInfo("°", "Kurs", 0),
         SLOPE to FieldInfo("%", "Nachylenie", 1),
-        BATTERY to FieldInfo("%", "Bat", 0),
+        BATTERY to FieldInfo("%", "Bat", 2),
     )
 }
 
@@ -168,6 +168,19 @@ class TelemetryDataset(
         points.addAll(track.filter { it.time > from && it.time < to })
         if (to > from) addBoundary(to)
         return TelemetryDataset(clippedFields, points, activeTime, timezoneOffsetSec, fieldInfo, sourceName)
+    }
+
+    private val batteryPresentation by lazy {
+        fields.filterKeys { BatteryPresentation.isPercentField(it) }
+            .mapValues { BatteryPresentation.build(it.value) }
+    }
+
+    /** Presentation estimate only, bounded by known activity coverage. */
+    fun presentationBatteryAt(field: String, t: Long): Double? {
+        val from = start ?: return null
+        val to = end ?: return null
+        if (t !in from..to) return null
+        return batteryPresentation[field]?.valueAt(t)
     }
 
     /** Value of [field] at [t] using the interpolation policy of the Windows app. */

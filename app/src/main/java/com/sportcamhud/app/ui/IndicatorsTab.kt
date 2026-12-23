@@ -46,6 +46,9 @@ import com.sportcamhud.app.HudViewModel
 import com.sportcamhud.core.layout.DefaultLayout
 import com.sportcamhud.core.layout.IndicatorConfig
 import com.sportcamhud.core.render.MapRenderer
+import com.sportcamhud.core.render.SegmentBarRenderer
+import com.sportcamhud.core.render.PresentationPrecision
+import com.sportcamhud.core.layout.IndicatorRegistry
 import com.sportcamhud.core.telemetry.Fields
 
 private val BUILTIN_NAMES = mapOf(
@@ -241,7 +244,12 @@ private fun IndicatorProperties(vm: HudViewModel, cfg: IndicatorConfig, onChange
                     Text("Forma")
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         for ((f, name) in FORM_NAMES.filterKeys { it !in setOf("map", "static_map", "time_display", "lean") }) {
-                            FilterChip(selected = form == f, onClick = { onChange(cfg.with("form", f)) }, label = { Text(name) })
+                            FilterChip(selected = form == f, onClick = {
+                                val next = if (f == "segment_bar") cfg.withAll(mapOf("form" to f, "bar_style" to "segments"))
+                                    else if (f == "bar" && SegmentBarRenderer.isSegment(cfg)) cfg.withAll(mapOf("form" to f, "bar_style" to "ruler"))
+                                    else cfg.with("form", f)
+                                onChange(next)
+                            }, label = { Text(name) })
                         }
                     }
                 }
@@ -270,7 +278,60 @@ private fun IndicatorProperties(vm: HudViewModel, cfg: IndicatorConfig, onChange
                         if (form != "gauge") LabeledSwitch("Zakres z aktywności", cfg.bool("auto_range", false)) { onChange(cfg.with("auto_range", it)) }
                         NumberProp("Minimum", cfg.double("min_val", 0.0)) { onChange(cfg.with("min_val", it)) }
                         NumberProp("Maksimum", cfg.double("max_val", 100.0)) { onChange(cfg.with("max_val", it)) }
-                        SliderProp("Podziałki", cfg.int("ticks", 5).toDouble(), 0.0, 20.0, integer = true) { onChange(cfg.with("ticks", it.toInt())) }
+                        if (!SegmentBarRenderer.isSegment(cfg))
+                            SliderProp("Podziałki", cfg.int("ticks", 5).toDouble(), 0.0, 20.0, integer = true) { onChange(cfg.with("ticks", it.toInt())) }
+                        else {
+                            SliderProp("Liczba segmentów", SegmentBarRenderer.count(cfg).toDouble(), 2.0, 100.0, integer = true) {
+                                onChange(cfg.withAll(mapOf("segment_count" to it.toInt(), "segments" to it.toInt())))
+                            }
+                            NumberProp("Odstęp segmentów", cfg.double("segment_gap", 3.0)) { onChange(cfg.with("segment_gap", it.coerceAtLeast(0.0))) }
+                            NumberProp("Wysokość (0 = auto)", cfg.double("segment_height", 0.0)) { onChange(cfg.with("segment_height", it.coerceAtLeast(0.0))) }
+                            NumberProp("Szerokość (0 = auto)", cfg.double("segment_width", 0.0)) { onChange(cfg.with("segment_width", it.coerceAtLeast(0.0))) }
+                            LabeledSwitch("Częściowe wypełnienie", cfg.string("segment_fill_mode", "whole") == "partial") { onChange(cfg.with("segment_fill_mode", if (it) "partial" else "whole")) }
+                            LabeledSwitch("Odwróć kierunek", cfg.string("fill_direction", "forward") == "reverse") { onChange(cfg.with("fill_direction", if (it) "reverse" else "forward")) }
+                            LabeledSwitch("Rosnąca wysokość", cfg.bool("grow_height", true)) { onChange(cfg.with("grow_height", it)) }
+                            SliderProp("Wysokość początkowa", cfg.double("grow_start", 0.55), 0.0, 1.0) { onChange(cfg.with("grow_start", it)) }
+                            Text("Kształt segmentów")
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                for ((id, name) in listOf("rectangle" to "Prostokąt", "rounded" to "Zaokrąglony", "pill" to "Kapsuła")) {
+                                    FilterChip(selected = cfg.string("segment_shape", "rounded") == id, onClick = { onChange(cfg.with("segment_shape", id)) }, label = { Text(name) })
+                                }
+                            }
+                            NumberProp("Promień narożnika", cfg.double("segment_corner_radius", cfg.double("segment_radius", 1.0))) { onChange(cfg.with("segment_corner_radius", it.coerceAtLeast(0.0))) }
+                            Text("Kolory segmentów")
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                for ((id, name) in listOf("gradient" to "Gradient", "solid" to "Jednolity", "threshold" to "Progi")) {
+                                    FilterChip(selected = cfg.string("segment_color_mode", "gradient") == id, onClick = { onChange(cfg.with("segment_color_mode", id)) }, label = { Text(name) })
+                                }
+                            }
+                            ColorProp("Początek gradientu", cfg.string("segment_color_start", "#16A7AF")) { onChange(cfg.with("segment_color_start", it)) }
+                            ColorProp("Koniec gradientu", cfg.string("segment_color_end", "#FF9A2E")) { onChange(cfg.with("segment_color_end", it)) }
+                            ColorProp("Kolor jednolity", cfg.string("segment_color", "#16A7AF")) { onChange(cfg.with("segment_color", it)) }
+                            ColorProp("Nieaktywny segment", cfg.string("segment_inactive_color", cfg.string("inactive_color", "#3E3E3E"))) { onChange(cfg.with("segment_inactive_color", it)) }
+                            SliderProp("Krycie nieaktywnych", cfg.double("segment_inactive_opacity", cfg.int("inactive_alpha", 95)/255.0), 0.0, 1.0) { onChange(cfg.with("segment_inactive_opacity", it)) }
+                            for ((key, name) in listOf("show_value" to "Wartość", "show_label" to "Etykieta", "show_min" to "Minimum", "show_max" to "Maksimum", "value_show_unit" to "Jednostka wartości")) {
+                                LabeledSwitch(name, cfg.bool(key, true)) { onChange(cfg.with(key, it)) }
+                            }
+                            Text("Położenie etykiety")
+                            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                for ((id, name) in listOf("top" to "Góra", "bottom" to "Dół", "left" to "Lewo", "right" to "Prawo", "inside" to "Wewnątrz")) {
+                                    FilterChip(selected = cfg.string("label_position", "bottom") == id, onClick = { onChange(cfg.with("label_position", id)) }, label = { Text(name) })
+                                }
+                            }
+                            for ((key,name) in listOf("value_align" to "Wyrównanie wartości", "label_align" to "Wyrównanie etykiety")) {
+                                Text(name)
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    for ((id, title) in listOf("left" to "Lewo", "center" to "Środek", "right" to "Prawo")) {
+                                        FilterChip(selected = cfg.string(key, if(key=="value_align") "left" else "center") == id,
+                                            onClick = { onChange(cfg.with(key, id)) }, label = { Text(title) })
+                                    }
+                                }
+                            }
+                            NumberProp("Rozmiar wartości (×)", cfg.double("value_font_size", cfg.double("value_font_scale",1.70))) { onChange(cfg.with("value_font_size",it.coerceIn(0.1,5.0))) }
+                            NumberProp("Rozmiar etykiety (×)", cfg.double("label_font_size", cfg.double("label_font_scale",0.72))) { onChange(cfg.with("label_font_size",it.coerceIn(0.1,5.0))) }
+                            NumberProp("Przesunięcie etykiety X", cfg.double("label_offset_x",0.0)) { onChange(cfg.with("label_offset_x",it)) }
+                            NumberProp("Przesunięcie etykiety Y", cfg.double("label_offset_y",0.0)) { onChange(cfg.with("label_offset_y",it)) }
+                        }
                         if (form == "gauge") {
                             ColorProp("Kolor wskazówki", cfg.string("needle_color", "#DC3232")) { onChange(cfg.with("needle_color", it)) }
                             LabeledSwitch("Pokaż wartość", cfg.bool("show_value", true)) { onChange(cfg.with("show_value", it)) }
@@ -357,8 +418,13 @@ private fun IndicatorProperties(vm: HudViewModel, cfg: IndicatorConfig, onChange
                         LabeledSwitch("Pokaż jednostkę", cfg.bool("show_units", true)) { onChange(cfg.with("show_units", it)) }
                     }
                 }
-                if (form != "map" && form != "time_display" && form != "gauge" && form != "compass") {
-                    SliderProp("Miejsca po przecinku", cfg.int("decimals", 1).toDouble(), 0.0, 3.0, integer = true) { onChange(cfg.with("decimals", it.toInt())) }
+                if (form !in setOf("map", "static_map", "time_display", "compass") && !(form=="gauge" && cfg.string("gauge_style","")=="compass")) {
+                    val field = IndicatorRegistry.fieldFor(cfg)
+                    if (!PresentationPrecision.integerOnly(cfg, field)) {
+                        SliderProp("Miejsca po przecinku", PresentationPrecision.resolve(cfg, field).toDouble(), 0.0, 2.0, integer = true) {
+                            onChange(cfg.withAll(mapOf("decimals" to it.toInt(), "decimal_places" to it.toInt())))
+                        }
+                    }
                 }
                 if (form != "map") ColorProp("Kolor tekstu", cfg.string("text_color", "#FFFFFF")) { onChange(cfg.with("text_color", it)) }
                 SliderProp("Krycie", cfg.double("opacity", 1.0), 0.1, 1.0) { onChange(cfg.with("opacity", it)) }

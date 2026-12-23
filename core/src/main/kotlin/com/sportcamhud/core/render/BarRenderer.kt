@@ -18,7 +18,7 @@ object BarRenderer {
     fun draw(ctx: RenderContext, cfg: IndicatorConfig, value: Double?, formatted: String?, unit: String,
              label: String, range: Pair<Double, Double>) {
         val style = cfg.string("bar_style", cfg.string("style", "ruler")).trim().lowercase()
-        val segments = cfg.form == "segment_bar" || style in setOf("segment", "segments", "segmented", "segment_bar")
+        val segments = SegmentBarRenderer.isSegment(cfg)
         val vertical = style in setOf("slope", "grade", "vertical_slope") ||
             cfg.string("orientation", "horizontal").lowercase() == "vertical"
         val cx = ctx.px(cfg)
@@ -29,7 +29,7 @@ object BarRenderer {
         val opacity = cfg.double("opacity", 1.0).coerceIn(0.0, 1.0).toFloat()
         if (opacity < 1f) c.beginLayer(opacity)
         when {
-            segments -> drawSegments(ctx, cfg, value, formatted, unit, label, range, cx, cy)
+            segments -> SegmentBarRenderer.draw(ctx, cfg, value, formatted, unit, label, range, cx, cy)
             vertical -> drawVerticalRuler(ctx, cfg, value, formatted, unit, label, range, cx, cy)
             else -> drawRuler(ctx, cfg, value, formatted, unit, label, range, cx, cy)
         }
@@ -276,57 +276,6 @@ object BarRenderer {
                 } else c.text(txt, valueX, my, textStyle, align, VAlign.MIDDLE)
             }
         }
-    }
-
-    /** Segmented bar (battery): coloured by thresholds/gradient, inactive segments dimmed. */
-    private fun drawSegments(ctx: RenderContext, cfg: IndicatorConfig, value: Double?, formatted: String?, unit: String,
-                             label: String, range: Pair<Double, Double>, cx: Float, cy: Float) {
-        val c = ctx.canvas
-        val scale = ctx.scale1080
-        val (lo, hi) = range
-        val n = cfg.int("segments", 20).coerceIn(2, 100)
-        val width = max(60 * scale, ctx.s(cfg.double("size", 12.0), ctx.width))
-        val segH = max(6 * scale, cfg.float("segment_height", width / n * 2.2f))
-        val gap = max(1f, width / n * 0.18f)
-        val segW = (width - gap * (n - 1)) / n
-        val fs = ctx.fontSize(cfg)
-        val stroke = max(1f, ctx.outline)
-        val textColor = Colors.parse(cfg.string("text_color", "#FFFFFF")) ?: Colors.WHITE
-        val inactiveAlpha = (GaugeRenderer.pct(cfg.double("inactive_opacity", 0.25)) * 255).roundToInt()
-        val stops = gradientStops(cfg)
-
-        val left = cx - width / 2
-        val top = cy - segH / 2
-        val frac = value?.let { if (hi != lo) ((it - lo) / (hi - lo)).coerceIn(0.0, 1.0) else 0.0 } ?: 0.0
-        val active = (frac * n).roundToInt()
-        val batteryLike = "bat" in cfg.key.lowercase() || unit == "%"
-        for (i in 0 until n) {
-            val x = left + i * (segW + gap)
-            val pos = i / (n - 1f)
-            // Battery: red at the empty end, green when full.
-            val col = gradient(stops, if (batteryLike) 1f - pos else pos)
-            c.fillRect(x, top, x + segW, top + segH, if (i < active) col else Colors.withAlpha(col, inactiveAlpha), segW * 0.2f)
-        }
-        val ttl = if (cfg.bool("show_label", true)) label.uppercase() else ""
-        if (ttl.isNotEmpty()) c.text(ttl, left, top - 4 * scale, TextStyle(fs, textColor, stroke), HAlign.LEFT, VAlign.BOTTOM)
-        if (cfg.bool("show_value", true)) {
-            val txt = formatted ?: value?.let { "${fmt(it, 0)}$unit" } ?: "--"
-            c.text(txt, left + width, top - 4 * scale, TextStyle(fs, textColor, stroke), HAlign.RIGHT, VAlign.BOTTOM)
-        }
-    }
-
-    private fun gradientStops(cfg: IndicatorConfig): List<Int> {
-        val raw = cfg.props["gradient"]
-        val list = (raw as? kotlinx.serialization.json.JsonArray)?.mapNotNull {
-            Colors.parse((it as? kotlinx.serialization.json.JsonPrimitive)?.content)
-        }
-        return list?.takeIf { it.size >= 2 } ?: listOf("#00FF00", "#FFFF00", "#FF0000").mapNotNull { Colors.parse(it) }
-    }
-
-    private fun gradient(stops: List<Int>, pos: Float): Int {
-        val p = pos.coerceIn(0f, 1f) * (stops.size - 1)
-        val i = p.toInt().coerceAtMost(stops.size - 2)
-        return Colors.lerp(stops[i], stops[i + 1], p - i)
     }
 
     /** Dispatcher thickness rules: ruler values < 1 are a fraction of the 0.6 %-of-min_dim baseline. */
