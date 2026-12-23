@@ -7,8 +7,7 @@ import android.os.Build
 import android.os.Environment
 import android.os.SystemClock
 import android.provider.MediaStore
-import android.view.SurfaceView
-import androidx.media3.common.DebugViewProvider
+import android.graphics.Bitmap
 import androidx.annotation.OptIn
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
@@ -50,6 +49,7 @@ data class ExportStats(
     val elapsedSeconds: Long = 0L,
     val remainingSeconds: Long? = null,
     val progressPercent: Int = 0,
+    val energy: EnergyStats = EnergyStats(),
 )
 
 class ExportFailed(message: String) : Exception(message)
@@ -68,6 +68,7 @@ data class BenchmarkResult(
     val fps: Double,
     val valid: Boolean,
     val detail: String,
+    val energy: EnergyStats = EnergyStats(),
 )
 
 
@@ -93,6 +94,7 @@ class VideoExporter(private val context: Context) {
         val result: ExportResult,
         val elapsedMs: Long,
         val hudFrames: Long,
+        val energy: EnergyStats,
     )
 
     /** What the exporter needs to know about the source video track. */
@@ -186,7 +188,7 @@ class VideoExporter(private val context: Context) {
         log: (String) -> Unit,
         onProgress: (Int) -> Unit,
         onStats: (ExportStats) -> Unit,
-        preview: SurfaceView? = null,
+        preview: ((Bitmap) -> Unit)? = null,
         onPreviewFailed: () -> Unit = {},
     ): Uri {
         require(segments.isNotEmpty() && plans.isNotEmpty())
@@ -203,7 +205,7 @@ class VideoExporter(private val context: Context) {
                     // Give every attempt its own bitmap, compositor and GL lifetime.
                     try {
                         renderProject(segments, plan, codec, bitrateMbps,
-                            BenchmarkMode.FULL_OVERLAY, benchmark = false, out, log, onProgress, onStats, livePreview)
+                            BenchmarkMode.FULL_OVERLAY, benchmark = false, out, log, onProgress, onStats, livePreview, onPreviewFailed)
                     } catch (e: ExportFailed) {
                         if (livePreview == null) throw e
                         // Media3's GPU debug surface is optional. Retry the SAME output
@@ -269,7 +271,7 @@ class VideoExporter(private val context: Context) {
             }
             BenchmarkResult(mode, frames, run.elapsedMs,
                 if (valid) frames * 1000.0 / run.elapsedMs.coerceAtLeast(1L) else 0.0,
-                valid, detail)
+                valid, detail, run.energy)
         } finally {
             temp.delete()
         }
@@ -305,7 +307,8 @@ class VideoExporter(private val context: Context) {
         log: (String) -> Unit,
         onProgress: (Int) -> Unit,
         onStats: (ExportStats) -> Unit,
-        preview: SurfaceView? = null,
+        preview: ((Bitmap) -> Unit)? = null,
+        onPreviewFailed: () -> Unit = {},
     ): RenderRun {
         val frameCount = AtomicLong(0L)
         val edited = segments.map { segment ->
@@ -332,11 +335,16 @@ class VideoExporter(private val context: Context) {
             // Some chapters can lack audio; fill those gaps with silence instead of losing later sound.
             .experimentalSetForceAudioTrack(!benchmark && segments.size > 1)
             .setHdrMode(plan.hdrMode)
+            .apply {
+                if (preview != null && !benchmark) setEffects(Effects(emptyList(), listOf(SampledPreview(preview, onPreviewFailed, log))))
+            }
             .build()
 
         return coroutineScope {
             var transformer: Transformer? = null
             val startedAtNs = SystemClock.elapsedRealtimeNanos()
+            val energyMeter = BatteryEnergyMeter(context)
+            energyMeter.sample()
             val poller = launch {
                 val holder = ProgressHolder()
                 var logged = -10
@@ -344,7 +352,7 @@ class VideoExporter(private val context: Context) {
                 var previousAtNs = startedAtNs
                 var smoothedFps = 0.0
                 while (true) {
-                    delay(500)
+                    delay(1000)
                     val t = transformer ?: continue
                     val state = t.getProgress(holder)
                     val progress = if (state == Transformer.PROGRESS_STATE_AVAILABLE)
@@ -379,13 +387,13 @@ class VideoExporter(private val context: Context) {
                         elapsedSeconds = elapsed.toLong(),
                         remainingSeconds = eta,
                         progressPercent = progress,
+                        energy = energyMeter.sample(),
                     ))
                 }
             }
             try {
                 val result = suspendCancellableCoroutine<ExportResult> { cont ->
                     val t = Transformer.Builder(context)
-                        .apply { if (preview != null && !benchmark) setDebugViewProvider(DebugViewProvider { _, _ -> preview }) }
                         // The requested codec is explicit. Media3 may fallback for encoder
                         // constraints; check the resulting MIME before accepting the export.
                         .setVideoMimeType(codec.mime)
@@ -423,6 +431,7 @@ class VideoExporter(private val context: Context) {
                 }
                 val elapsedMs = ((SystemClock.elapsedRealtimeNanos() - startedAtNs) / 1_000_000L).coerceAtLeast(1L)
                 val frames = result.videoFrameCount.toLong().takeIf { it > 0L } ?: frameCount.get()
+                val energy = energyMeter.sample()
                 onProgress(100)
                 onStats(ExportStats(
                     fps = frames * 1000.0 / elapsedMs,
@@ -431,11 +440,12 @@ class VideoExporter(private val context: Context) {
                     elapsedSeconds = elapsedMs / 1000L,
                     remainingSeconds = 0L,
                     progressPercent = 100,
+                    energy = energy,
                 ))
                 if (!result.videoMimeType.equals(codec.mime, ignoreCase = true)) {
                     throw ExportFailed("Żądano ${codec.label}, ale wyjście to ${result.videoMimeType}. Nie zmieniamy kodeka bez zgody.")
                 }
-                RenderRun(result, elapsedMs, frameCount.get())
+                RenderRun(result, elapsedMs, frameCount.get(), energy)
             } finally {
                 poller.cancel()
             }

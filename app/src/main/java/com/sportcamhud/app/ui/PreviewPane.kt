@@ -90,7 +90,7 @@ fun PreviewPane(
     LaunchedEffect(vm.player) {
         while (true) {
             withFrameMillis { }
-            position = vm.player.currentPosition
+            position = vm.sourcePositionMs
             projectPosition = vm.projectPositionMs
             playing = vm.player.isPlaying
         }

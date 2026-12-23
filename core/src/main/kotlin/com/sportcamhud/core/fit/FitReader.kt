@@ -198,6 +198,14 @@ object FitReader {
         listOf("fit_garmin_battery_percent", "fit_dev_garmin_battery_percent").firstNotNullOfOrNull { key ->
             fields[key]?.takeIf { !it.isEmpty() && it.values.all { v -> v in 0.0..100.0 } }
         }?.let { fields[Fields.BATTERY] = it }
+        // Some Garmin Connect IQ battery data is exported under battery_pct rather
+        // than garmin_battery_percent. Do not select ambiguous numbered sensor fields.
+        if (fields[Fields.BATTERY] == null) {
+            val candidates = listOf("fit_battery_pct", "fit_dev_battery_pct", "fit_battery_percent", "fit_dev_battery_percent")
+                .mapNotNull { fields[it] }
+                .filter { !it.isEmpty() && it.values.all { v -> v.isFinite() && v in 0.0..100.0 } }
+            candidates.singleOrNull()?.let { fields[Fields.BATTERY] = it }
+        }
 
         val track = raw.track.sortedBy { it.time }
 

@@ -20,8 +20,7 @@ import com.sportcamhud.app.export.ExportStats
 import com.sportcamhud.app.export.VideoExporter
 import com.sportcamhud.core.export.ExportNaming
 import com.sportcamhud.core.export.ProjectCuts
-import android.view.SurfaceView
-import kotlinx.coroutines.delay
+import android.graphics.Bitmap
 import java.time.ZoneId
 import java.time.ZoneOffset
 import com.sportcamhud.app.export.VideoCodec
@@ -184,8 +183,10 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         if (next != cuts) {
+            val sourcePosition = projectPositionMs
             cutHistory = cutHistory + listOf(cuts)
             cuts = next
+            rebuildPreviewPlaylist(sourcePosition)
             exportResult = null
         }
         clearMarks()
@@ -193,15 +194,19 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun undoCut() {
         if (busy || exporting || cutHistory.isEmpty()) return
+        val sourcePosition = projectPositionMs
         cuts = cutHistory.last()
         cutHistory = cutHistory.dropLast(1)
+        rebuildPreviewPlaylist(sourcePosition)
         clearMarks()
         exportResult = null
     }
     fun resetCuts() {
         if (busy || exporting) return
+        val sourcePosition = projectPositionMs
         if (cuts.isNotEmpty()) cutHistory = cutHistory + listOf(cuts)
         cuts = emptyMap()
+        rebuildPreviewPlaylist(sourcePosition)
         clearMarks()
         exportResult = null
     }
@@ -216,39 +221,58 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
 
     var exportPreviewEnabled by mutableStateOf(prefs.getBoolean("export_preview_enabled", true)); private set
     var exportPreviewNotice by mutableStateOf(""); private set
-    private var previewSurface: SurfaceView? = null
+    var exportPreviewBitmap by mutableStateOf<Bitmap?>(null); private set
+    private var previewGeneration = 0L
     fun changeExportPreview(enabled: Boolean) {
         if (exporting) return
         exportPreviewEnabled = enabled
         prefs.edit().putBoolean("export_preview_enabled",enabled).apply()
     }
-    fun attachExportPreview(view: SurfaceView) { previewSurface = view }
-    fun detachExportPreview(view: SurfaceView) { if (previewSurface === view) previewSurface = null }
-    private suspend fun awaitExportPreview(): SurfaceView? {
-        if (!exportPreviewEnabled) return null
-        repeat(30) {
-            previewSurface?.takeIf { it.holder.surface.isValid && it.width > 0 && it.height > 0 }?.let { return it }
-            delay(50)
-        }
-        exportPreviewNotice = "Podgląd niedostępny — eksport trwa bez podglądu."
-        return null
-    }
+
+    private data class PreviewSegment(val info: VideoInfo, val start: Long, val end: Long, val sourceOffset: Long)
+    private var previewSegments = emptyList<PreviewSegment>()
     private var changingPlaylist = false
     val projectDurationMs: Long get() = videos.sumOf { it.durationMs }
-    val projectPositionMs: Long get() =
-        videos.take(player.currentMediaItemIndex.coerceIn(0, videos.size)).sumOf { it.durationMs } +
-            player.currentPosition.coerceAtLeast(0L)
+    val sourcePositionMs: Long get() = previewSegments.getOrNull(player.currentMediaItemIndex)?.let {
+        (it.start + player.currentPosition.coerceAtLeast(0L)).coerceAtMost(it.end)
+    } ?: 0L
+    val projectPositionMs: Long get() = previewSegments.getOrNull(player.currentMediaItemIndex)?.let {
+        it.sourceOffset + sourcePositionMs
+    } ?: 0L
+
+    private fun previewTarget(positionMs: Long): Pair<Int, Long>? = ProjectCuts.locateKept(
+        previewSegments.map { (it.sourceOffset + it.start) to (it.sourceOffset + it.end) },
+        positionMs.coerceIn(0L, projectDurationMs),
+    )
+
+    private fun rebuildPreviewPlaylist(sourcePosition: Long) {
+        var offset = 0L
+        previewSegments = videos.flatMap { info ->
+            keptFor(info).map { (start, end) -> PreviewSegment(info, start, end, offset) }
+                .also { offset += info.durationMs }
+        }
+        val (index, relative) = previewTarget(sourcePosition) ?: return
+        changingPlaylist = true
+        try {
+            player.pause()
+            val active = previewSegments[index].info
+            if (video?.uri != active.uri) activateVideo(active)
+            val items = previewSegments.map { segment ->
+                val clipping = MediaItem.ClippingConfiguration.Builder()
+                    .setStartPositionMs(segment.start).apply {
+                        if (segment.end < segment.info.durationMs) setEndPositionMs(segment.end)
+                    }.build()
+                MediaItem.Builder().setUri(segment.info.uri).setClippingConfiguration(clipping).build()
+            }
+            player.setMediaItems(items, index, relative)
+            player.prepare()
+        } finally { changingPlaylist = false }
+    }
 
     fun seekProject(positionMs: Long) {
         if (busy || exporting || videos.isEmpty()) return
-        var position = positionMs.coerceIn(0L, projectDurationMs)
-        for ((i, info) in videos.withIndex()) {
-            if (position < info.durationMs || i == videos.lastIndex) {
-                player.seekTo(i, position.coerceIn(0L, info.durationMs))
-                return
-            }
-            position -= info.durationMs
-        }
+        val (index, relative) = previewTarget(positionMs) ?: return
+        player.seekTo(index, relative)
     }
 
     val projectExportDurationMs: Long get() = videos.sumOf { info ->
@@ -324,7 +348,7 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
         player.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 if (changingPlaylist || exporting) return
-                val next = videos.getOrNull(player.currentMediaItemIndex) ?: return
+                val next = previewSegments.getOrNull(player.currentMediaItemIndex)?.info ?: return
                 if (next.uri != video?.uri) {
                     activateVideo(next)
                 }
@@ -470,16 +494,14 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
                     status = "Odczyt GPMF ${i + 1}/${missing.size}: ${info.name}"
                     cameraCache[info.uri] = withContext(Dispatchers.IO) { readCameraTelemetry(info.uri) }
                 }
-                val next = if (append) video?.takeIf { it in newVideos } ?: newVideos.first() else newVideos.first()
-                val resumePosition = if (append && video?.uri == next.uri) player.currentPosition else 0L
-                changingPlaylist = true
-                try {
-                    player.pause()
-                    videos = newVideos
-                    activateVideo(next)
-                    player.setMediaItems(videos.map { MediaItem.fromUri(it.uri) }, videos.indexOf(next), resumePosition)
-                    player.prepare()
-                } finally { changingPlaylist = false }
+                val activeUri = video?.uri
+                val localPosition = sourcePositionMs
+                val next = if (append) newVideos.firstOrNull { it.uri == activeUri } ?: newVideos.first() else newVideos.first()
+                val resumePosition = newVideos.takeWhile { it.uri != next.uri }.sumOf { it.durationMs } +
+                    if (append && activeUri == next.uri) localPosition else 0L
+                videos = newVideos
+                activateVideo(next)
+                rebuildPreviewPlaylist(resumePosition)
                 status = "Wczytano ${videos.size} filmów do jednego projektu."
                 if (infos.size < uris.distinct().size) status += " Nie wszystkie pliki udało się odczytać."
             } catch (e: Exception) {
@@ -502,7 +524,9 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
 
     fun selectVideo(info: VideoInfo) {
         if (busy || exporting || info !in videos) return
-        player.seekTo(videos.indexOf(info), 0L)
+        val index = previewSegments.indexOfFirst { it.info.uri == info.uri }
+        if (index < 0) { status = "Ten klip został w całości wycięty."; return }
+        player.seekTo(index, 0L)
     }
 
     /** Parse the GoPro gpmd track using seekable file descriptors; report failures explicitly. */
@@ -874,7 +898,8 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
             status = e.message
             return
         }
-        previewSurface = null
+        exportPreviewBitmap = null
+        val generation = ++previewGeneration
         exportPreviewNotice = ""
         exporting = true
         exportProgress = 0
@@ -911,11 +936,22 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
                 val source = probes.first().copy(hdr = probes.any { it.hdr })
                 val plans = exporter.plans(source, outW, outH)
                 status = "Renderowanie ${segments.size} klipów do jednego MP4…"
-                val surface = awaitExportPreview()
+                val previewCallback: ((Bitmap) -> Unit)? = if (exportPreviewEnabled) { bitmap ->
+                    viewModelScope.launch {
+                        if (exporting && generation == previewGeneration && exportPreviewNotice.isEmpty()) {
+                            exportPreviewBitmap = bitmap
+                        }
+                    }
+                } else null
                 exportResult = exporter.exportProject(segments, outputFilename, plans, codec, bitrateMbps,
                     CrashLog::step, { exportProgress = it }, { exportStats = it },
-                    preview = surface, onPreviewFailed = {
-                        exportPreviewNotice = "Podgląd GPU nie działa — ponawiam eksport bez podglądu."
+                    preview = previewCallback, onPreviewFailed = {
+                        viewModelScope.launch {
+                            if (generation == previewGeneration) {
+                                exportPreviewBitmap = null
+                                exportPreviewNotice = "Podgląd niedostępny — eksport bez podglądu."
+                            }
+                        }
                     })
                 status = "Gotowe! Jeden film zapisano w Filmy/SportCamHUD."
                 CrashLog.exportFinished("zapisano")
@@ -926,6 +962,8 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
                 status = e.message ?: "Renderowanie nie powiodło się: $e"
                 CrashLog.exportFinished("błąd: $e")
             } finally {
+                ++previewGeneration
+                exportPreviewBitmap = null
                 exporting = false
                 player.prepare()
                 player.seekTo(resumeIndex, resumeAt)

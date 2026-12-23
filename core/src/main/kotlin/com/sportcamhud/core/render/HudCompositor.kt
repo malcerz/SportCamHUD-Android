@@ -46,12 +46,14 @@ class HudCompositor(private val caches: RenderCaches = RenderCaches()) {
         if (field != null) {
             // Hide indicators whose stream is missing (e.g. ISO without a GoPro video).
             if (frame == null || !frame.has(field)) {
-                if (field in CameraTelemetry.INFO || ds != null) return null
+                // The Garmin segment bar remains visible with "--" when FIT has no
+                // trustworthy device battery data; never substitute phone/GoPro charge.
+                if (field != Fields.BATTERY && (field in CameraTelemetry.INFO || ds != null)) return null
             }
         }
         val info = field?.let { frame?.info(it) ?: Fields.INFO[it] ?: CameraTelemetry.INFO[it] }
         val raw = field?.let { frame?.values?.get(it) }
-        val value = raw?.let { convert(field, it) }
+        val value = raw?.takeIf { field != Fields.BATTERY || it in 0.0..100.0 }?.let { convert(field, it) }
         val unit = cfg.string("unit", "").ifBlank { info?.unit ?: "" }
         val decimals = if ("decimals" in cfg) cfg.int("decimals", 0) else info?.decimals ?: 1
         return Bound(field, value, unit, cfg.label, decimals)
