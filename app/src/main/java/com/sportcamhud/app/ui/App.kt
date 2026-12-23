@@ -158,7 +158,16 @@ fun SportCamHudApp(vm: HudViewModel) {
 
                 Column(Modifier.fillMaxSize()) {
                     Box(Modifier.weight(1f).fillMaxWidth()) {
-                        if (window.sideBySide) {
+                        if (vm.exporting && !window.sideBySide) {
+                            Row(Modifier.fillMaxSize()) {
+                                Box(Modifier.weight(1f).fillMaxHeight()) { ExportPreviewPane(vm) }
+                                Surface(Modifier.width((windowWidth * 0.43f).coerceIn(136f, 230f).dp).fillMaxHeight()) {
+                                    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(8.dp)) {
+                                        ExportStatsPanel(vm)
+                                    }
+                                }
+                            }
+                        } else if (window.sideBySide) {
                             val aspect = vm.video?.let {
                                 it.displayWidth.toFloat() / it.displayHeight.coerceAtLeast(1)
                             } ?: 16f / 9f
@@ -201,10 +210,16 @@ fun SportCamHudApp(vm: HudViewModel) {
                                         if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                                         if (tab != 1) StatusBar(vm)
                                         Box(Modifier.weight(1f).fillMaxWidth()) {
-                                            TabContent(vm, tab, true,
-                                                onFullScreenEdit = { fullscreenEdit = true },
-                                                onConnectGarmin = { showGarminLogin = true },
-                                                onOpenProject = { tab = 0 })
+                                            if (vm.exporting) {
+                                                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
+                                                    ExportStatsPanel(vm)
+                                                }
+                                            } else {
+                                                TabContent(vm, tab, true,
+                                                    onFullScreenEdit = { fullscreenEdit = true },
+                                                    onConnectGarmin = { showGarminLogin = true },
+                                                    onOpenProject = { tab = 0 })
+                                            }
                                         }
                                     }
                                 }

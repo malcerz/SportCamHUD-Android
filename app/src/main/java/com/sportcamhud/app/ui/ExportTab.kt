@@ -50,22 +50,7 @@ fun ExportTab(vm: HudViewModel, onOpenProject: () -> Unit = {}) {
             return@Column
         }
         if (vm.exporting) {
-            LinearProgressIndicator(progress = { vm.exportProgress / 100f }, modifier = Modifier.fillMaxWidth())
-            Text(
-                if (vm.benchmarkRunning)
-                    "Benchmark: ${vm.benchmarkPhase} — ${vm.exportProgress}%"
-                else "Renderowanie: ${vm.exportProgress}%"
-            )
-            val stats = vm.exportStats
-            Text("FPS: ${"%.1f".format(Locale.getDefault(), stats.fps)}  " +
-                "(średnio ${"%.1f".format(Locale.getDefault(), stats.averageFps)})")
-            Text("Czas do końca: ${stats.remainingSeconds?.let(::formatExportSeconds) ?: "obliczanie…"}")
-            Text("Upłynęło: ${formatExportSeconds(stats.elapsedSeconds)}, klatek: ${stats.frames}",
-                style = MaterialTheme.typography.bodySmall)
-            OutlinedButton(onClick = vm::cancelExport) {
-                Text(if (vm.benchmarkRunning) "Przerwij benchmark" else "Przerwij")
-            }
-            if (vm.exportPreviewNotice.isNotBlank()) Text(vm.exportPreviewNotice)
+            ExportStatsPanel(vm)
             return@Column
         }
 
@@ -80,11 +65,11 @@ fun ExportTab(vm: HudViewModel, onOpenProject: () -> Unit = {}) {
         Text("Projekt: ${vm.videos.size} MP4 → jeden film · ${formatMs(vm.projectExportDurationMs)}")
         Text("Wycinanie: znaczniki A/B i przycisk Wytnij na osi czasu pod podglądem.", style = MaterialTheme.typography.bodySmall)
         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-            Text("Podgląd renderowanych klatek GPU", Modifier.weight(1f))
+            Text("Podgląd eksportu: 1 klatka/s", Modifier.weight(1f))
             androidx.compose.material3.Switch(checked = vm.exportPreviewEnabled,
                 onCheckedChange = vm::changeExportPreview, enabled = !vm.exporting)
         }
-        Text("Podgląd może obniżyć FPS. Benchmark zawsze działa bez podglądu.", style = MaterialTheme.typography.bodySmall)
+        Text("Próbka po nałożeniu HUD raz na sekundę. Benchmark zawsze działa bez podglądu.", style = MaterialTheme.typography.bodySmall)
         Text("Rozdzielczość filmu wynikowego")
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(0 to "Oryginalna", 1080 to "1080p", 720 to "720p").forEach { (px, label) ->
@@ -170,7 +155,10 @@ fun ExportTab(vm: HudViewModel, onOpenProject: () -> Unit = {}) {
                             "${result.frames} klatek"
                     else "Nieudany / niemiarodajny: ${result.detail}",
                 )
-                if (result.valid) Text(result.detail, style = MaterialTheme.typography.bodySmall)
+                if (result.valid) {
+                    Text(result.detail, style = MaterialTheme.typography.bodySmall)
+                    EnergySummary(result.energy)
+                }
             }
         }
 
@@ -178,6 +166,7 @@ fun ExportTab(vm: HudViewModel, onOpenProject: () -> Unit = {}) {
             Text("Ostatni eksport: ${vm.exportStats.frames} klatek HUD, " +
                 "średnio ${"%.1f".format(Locale.getDefault(), vm.exportStats.averageFps)} FPS",
                 style = MaterialTheme.typography.bodySmall)
+            EnergySummary(vm.exportStats.energy)
         }
 
         vm.exportResult?.let { uri ->
@@ -202,4 +191,36 @@ private fun formatExportSeconds(seconds: Long): String {
     val s = seconds.coerceAtLeast(0L)
     return if (s >= 3600) "%d:%02d:%02d".format(s / 3600, (s / 60) % 60, s % 60)
         else "%02d:%02d".format(s / 60, s % 60)
+}
+
+
+// Kept separate from the preview so both portrait and landscape can place it on the right.
+@Composable
+internal fun ExportStatsPanel(vm: HudViewModel) {
+    val stats = vm.exportStats
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        LinearProgressIndicator(progress = { vm.exportProgress / 100f }, modifier = Modifier.fillMaxWidth())
+        Text(if (vm.benchmarkRunning) vm.benchmarkPhase else "Eksport: ${vm.exportProgress}%")
+        Text("FPS: ${"%.1f".format(Locale.getDefault(), stats.fps)}")
+        Text("Śr.: ${"%.1f".format(Locale.getDefault(), stats.averageFps)} FPS",
+            style = MaterialTheme.typography.bodySmall)
+        Text("Od startu: ${formatExportSeconds(stats.elapsedSeconds)}")
+        Text("Do końca: ${stats.remainingSeconds?.let(::formatExportSeconds) ?: "…"}")
+        EnergySummary(stats.energy)
+        OutlinedButton(onClick = vm::cancelExport) { Text("Przerwij") }
+    }
+}
+
+@Composable
+private fun EnergySummary(energy: com.sportcamhud.app.export.EnergyStats) {
+    Text("Energia telefonu", style = MaterialTheme.typography.titleSmall)
+    fun fmt(value: Double?, unit: String) = value?.let { "%.2f %s".format(Locale.getDefault(), it, unit) } ?: "—"
+    if (energy.plugged) Text("Podłączony do zasilania — pomiar niedostępny", style = MaterialTheme.typography.bodySmall)
+    else {
+        Text("Moc: ${fmt(energy.powerW, "W")}", style = MaterialTheme.typography.bodySmall)
+        Text("Śr. moc: ${fmt(energy.averageW, "W")}", style = MaterialTheme.typography.bodySmall)
+        Text("Zużycie: ${fmt(energy.energyWh?.times(1000), "mWh")}", style = MaterialTheme.typography.bodySmall)
+        Text("Ładunek: ${fmt(energy.chargeMah, "mAh")}", style = MaterialTheme.typography.bodySmall)
+    }
+    Text("Temp. bat.: ${fmt(energy.temperatureC, "°C")}", style = MaterialTheme.typography.bodySmall)
 }

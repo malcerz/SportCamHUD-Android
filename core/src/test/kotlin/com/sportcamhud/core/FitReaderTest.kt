@@ -71,6 +71,21 @@ class FitReaderTest {
     }
 
     @Test
+    fun `sparse Garmin battery observations are held within the activity`() {
+        val ds = com.sportcamhud.core.telemetry.TelemetryDataset(
+            mapOf(
+                Fields.SPEED to com.sportcamhud.core.telemetry.Series.of(listOf(0L to 20.0, 100000L to 21.0)),
+                Fields.BATTERY to com.sportcamhud.core.telemetry.Series.of(listOf(10000L to 87.0, 50000L to 85.0)),
+            ),
+            emptyList(), null, null,
+        )
+        org.junit.jupiter.api.Assertions.assertNull(ds.valueAt(Fields.BATTERY, 5000L))
+        assertEquals(87.0, ds.valueAt(Fields.BATTERY, 40000L))
+        assertEquals(85.0, ds.valueAt(Fields.BATTERY, 99000L))
+        org.junit.jupiter.api.Assertions.assertNull(ds.valueAt(Fields.BATTERY, 110000L))
+    }
+
+    @Test
     fun `rejects non-FIT data`() {
         assertThrows<FitParseException> { FitReader.read(ByteArray(64) { 1 }) }
     }
