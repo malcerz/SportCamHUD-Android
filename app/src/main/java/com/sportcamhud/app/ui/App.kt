@@ -210,10 +210,16 @@ fun SportCamHudApp(vm: HudViewModel) {
                                         if (vm.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                                         if (tab != 1) StatusBar(vm)
                                         Box(Modifier.weight(1f).fillMaxWidth()) {
-                                            TabContent(vm, tab, true,
-                                                onFullScreenEdit = { fullscreenEdit = true },
-                                                onConnectGarmin = { showGarminLogin = true },
-                                                onOpenProject = { tab = 0 })
+                                            if (vm.exporting) {
+                                                Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(12.dp)) {
+                                                    ExportStatsPanel(vm)
+                                                }
+                                            } else {
+                                                TabContent(vm, tab, true,
+                                                    onFullScreenEdit = { fullscreenEdit = true },
+                                                    onConnectGarmin = { showGarminLogin = true },
+                                                    onOpenProject = { tab = 0 })
+                                            }
                                         }
                                     }
                                 }

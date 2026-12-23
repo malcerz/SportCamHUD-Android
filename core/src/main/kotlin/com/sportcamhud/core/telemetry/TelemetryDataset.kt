@@ -173,6 +173,16 @@ class TelemetryDataset(
     /** Value of [field] at [t] using the interpolation policy of the Windows app. */
     fun valueAt(field: String, t: Long): Double? {
         val s = get(field) ?: return null
+        // A recorder may emit battery level only once (device_info). Hold the
+        // last observed charge inside the activity, but never invent a value
+        // before the first observation or outside the activity.
+        if (field == Fields.BATTERY) {
+            val from = start ?: return null
+            val to = end ?: return null
+            if (t !in from..to) return null
+            val i = s.floorIndex(t)
+            return if (i >= 0) s.values[i].takeIf { it.isFinite() && it in 0.0..100.0 } else null
+        }
         return when (interpolationPolicy(field)) {
             Interp.LINEAR -> s.linear(t)
             Interp.ANGULAR -> s.angular(t)
