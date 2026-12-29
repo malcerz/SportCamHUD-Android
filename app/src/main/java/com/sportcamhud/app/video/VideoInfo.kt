@@ -46,7 +46,11 @@ data class VideoInfo(
         fun probe(context: Context, uri: Uri): VideoInfo {
             var name = uri.lastPathSegment ?: "video.mp4"
             var size = 0L
-            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+            if (uri.scheme == "file") {
+                val f = java.io.File(uri.path ?: error("Brak ścieżki filmu"))
+                name = f.name
+                size = f.length()
+            } else context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
                 if (c.moveToFirst()) {
                     c.getString(0)?.let { name = it }
                     if (!c.isNull(1)) size = c.getLong(1)

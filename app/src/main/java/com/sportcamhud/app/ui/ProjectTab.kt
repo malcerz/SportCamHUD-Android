@@ -17,6 +17,14 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.Checkbox
+import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.Alignment
+import com.sportcamhud.app.gopro.GoProMediaDialog
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.sportcamhud.app.HudViewModel
@@ -30,6 +38,8 @@ private val DATE_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProjectTab(vm: HudViewModel) {
+    var showGoPro by rememberSaveable { mutableStateOf(false) }
+    if (showGoPro) GoProMediaDialog(vm) { showGoPro = false }
     val pickVideo = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) {
         vm.openVideos(it)
     }
@@ -42,11 +52,17 @@ fun ProjectTab(vm: HudViewModel) {
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { pickVideo.launch(arrayOf("video/mp4")) }, enabled = !vm.busy && !vm.exporting) { Text("Wybierz filmy MP4") }
             OutlinedButton(onClick = { addVideo.launch(arrayOf("video/mp4")) }, enabled = !vm.busy && !vm.exporting && vm.videos.isNotEmpty()) { Text("Dodaj MP4") }
+            OutlinedButton(onClick = { showGoPro = true }, enabled = !vm.busy && !vm.exporting) { Text("Ściągnij z GoPro Media") }
             OutlinedButton(onClick = { pickFit.launch(arrayOf("*/*")) }, enabled = !vm.exporting) { Text("Wczytaj plik FIT") }
             OutlinedButton(onClick = vm::fetchFromGarmin, enabled = vm.video != null && vm.garminConnected && !vm.busy) {
                 Text("Pobierz z Garmin Connect")
             }
         }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Checkbox(checked = vm.goProAutoExport, onCheckedChange = vm::changeGoProAutoExport, enabled = !vm.busy && !vm.exporting)
+            Text("Automatyczny eksport (GoPro + Garmin FIT)")
+        }
+        if (vm.goProDownloading) OutlinedButton(onClick = vm::cancelGoProDownload) { Text("Anuluj pobieranie GoPro") }
         if (!vm.garminConnected) {
             Text(
                 "Aby pobierać aktywności automatycznie, połącz konto w zakładce Ustawienia.",

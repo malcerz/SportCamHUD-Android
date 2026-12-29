@@ -149,6 +149,7 @@ class GarminConnectProvider(private val auth: GarminAuthClient) {
             val id = (o["activityId"] as? JsonPrimitive)?.contentOrNull?.takeIf { it.isNotEmpty() } ?: return null
             val start = o.str("startTimeGMT")?.let { parseStartGmt(it) } ?: return null
             val duration = (o.num("duration")?.takeIf { it > 0 } ?: o.num("elapsedDuration")) ?: 0.0
+            val elapsed = maxOf(duration, o.num("elapsedDuration") ?: duration)
             val sport = (o["activityType"] as? JsonObject)?.str("typeKey") ?: "cycling"
             return ActivityCandidate(
                 activityId = id,
@@ -156,7 +157,7 @@ class GarminConnectProvider(private val auth: GarminAuthClient) {
                 name = o.str("activityName") ?: "Aktywność Garmin",
                 sportType = sport,
                 start = start,
-                end = start + (duration * 1000).toLong(),
+                end = start + (elapsed * 1000).toLong(),
                 durationS = duration,
                 distanceM = o.num("distance") ?: 0.0,
                 startLat = o.num("startLatitude"),

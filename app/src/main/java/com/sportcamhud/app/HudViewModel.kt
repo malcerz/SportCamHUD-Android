@@ -29,6 +29,9 @@ import com.sportcamhud.app.export.BenchmarkMode
 import com.sportcamhud.app.export.BenchmarkResult
 import com.sportcamhud.app.garmin.KeystoreTokenStore
 import com.sportcamhud.app.garmin.MapKeyStore
+import com.sportcamhud.app.gopro.GoProCloud
+import com.sportcamhud.app.gopro.GoProMedia
+import com.sportcamhud.core.garmin.CloudActivityMatcher
 import com.sportcamhud.app.render.AndroidHudCanvas
 import com.sportcamhud.app.render.HudAssets
 import com.sportcamhud.app.render.TileCache
@@ -454,21 +457,105 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
     /** Telemetry on the video clock (SmartSync + manual correction). */
     var timeline by mutableStateOf<TelemetryTimeline?>(null); private set
 
+    // ---- GoPro Cloud ----------------------------------------------------------
+    var goProAutoExport by mutableStateOf(prefs.getBoolean("gopro_auto_export", false)); private set
+    var goProDownloading by mutableStateOf(false); private set
+    private var goProJob: Job? = null
+
+    fun changeGoProAutoExport(enabled: Boolean) {
+        goProAutoExport = enabled
+        prefs.edit().putBoolean("gopro_auto_export", enabled).apply()
+    }
+
+    fun cancelGoProDownload() { goProJob?.cancel() }
+
+    fun downloadGoPro(token: String, items: List<GoProMedia>) {
+        if (busy || exporting || items.isEmpty()) return
+        val auto = goProAutoExport
+        if (auto && !garminConnected) { status = "Połącz Garmin Connect."; return }
+        busy = true
+        goProDownloading = true
+        goProJob = viewModelScope.launch {
+            var downloaded: List<com.sportcamhud.app.gopro.DownloadedGoPro>? = null
+            try {
+                status = "Pobieranie oryginałów GoPro…"
+                val root = File(ctx.getExternalFilesDir(null) ?: ctx.filesDir, "GoProMedia")
+                downloaded = withContext(Dispatchers.IO) {
+                    GoProCloud.download(token, items, root) { msg ->
+                        viewModelScope.launch(Dispatchers.Main) { if(goProDownloading) status = msg }
+                    }
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                status = "Przerwano pobieranie GoPro."
+                throw e
+            } catch (e: com.sportcamhud.app.gopro.GoProSessionExpired) {
+                status = e.message
+            } catch (e: IllegalStateException) {
+                status = e.message ?: "Pobieranie GoPro nie powiodło się."
+            } catch (_: Exception) {
+                status = "Błąd pobierania GoPro. Sprawdź sieć i wolne miejsce."
+            } finally { busy = false; goProDownloading = false; goProJob = null }
+            downloaded?.let { files ->
+                openVideos(files.map { it.uri }, cloudAutoExport = auto,
+                    captureTimes = files.mapNotNull { f -> f.captureMs?.let { f.uri to it } }.toMap(), cloudImport = true)
+            }
+        }
+    }
+
+    private suspend fun prepareCloudAutoExport(): Boolean {
+        if (!garminConnected) { status = "Brak połączenia Garmin Connect. Filmy są w projekcie."; return false }
+        val clips = videos.map { info ->
+            val start = cameraCache[info.uri]?.first?.utcStartMs ?: info.creationTime
+                ?: run { status = "Brak daty nagrania: ${info.name}. Wczytaj FIT ręcznie."; return false }
+            CloudActivityMatcher.Clip(start, start+info.durationMs)
+        }
+        if (clips.isEmpty()) return false
+        status = "Garmin Connect: dopasowywanie FIT do wszystkich filmów…"
+        val revision = ++telemetryRevision
+        val fit = withContext(Dispatchers.IO) {
+            val candidates = garmin.listActivities(clips.minOf { it.start } - 7200000L, clips.maxOf { it.end } + 7200000L)
+            val best = CloudActivityMatcher.best(candidates, clips) ?: return@withContext null
+            val bytes = garmin.downloadFit(best.activityId)
+            val summary = FitReader.summary(bytes)
+            // Confirm actual FIT time coverage, not just the remote activity metadata.
+            if (clips.any { clip ->
+                val overlap = (minOf(summary.end+10000L,clip.end)-maxOf(summary.start-10000L,clip.start)).coerceAtLeast(0L)
+                overlap.toDouble()/(clip.end-clip.start) < 0.9
+            }) return@withContext null
+            best to bytes
+        }
+        if (fit == null) {
+            status = "Brak jednoznacznego FIT dla wszystkich filmów. Wybierz aktywność ręcznie; eksport nie został uruchomiony."
+            return false
+        }
+        loadFitBytes(fit.second, "Garmin Connect ${fit.first.name}", revision, local = false)
+        if (revision != telemetryRevision || dataset == null) return false
+        // Saved startup HUD is the user's default; do not overwrite it with factory defaults.
+        layout = loadLayout()
+        previewCompositor.invalidate()
+        status = "GoPro + Garmin FIT gotowe. Rozpoczynam automatyczny eksport."
+        return true
+    }
+
     // ---- video -----------------------------------------------------------------
     fun openVideo(uri: Uri) = openVideos(listOf(uri))
 
     /** A project owns multiple source MP4s, but each retains its own GPMF clock and trim. */
-    fun openVideos(uris: List<Uri>, append: Boolean = false) {
+    fun openVideos(uris: List<Uri>, append: Boolean = false, cloudAutoExport: Boolean = false,
+                   captureTimes: Map<Uri, Long> = emptyMap(), cloudImport: Boolean = false) {
         if (uris.isEmpty() || busy || exporting) return
         player.pause()
         busy = true
         viewModelScope.launch {
+            var autoReady = false
             try {
                 val infos = withContext(Dispatchers.IO) {
                     uris.distinct().mapNotNull { uri ->
                         try {
                             runCatching { ctx.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
-                            VideoInfo.probe(ctx, uri).takeIf { it.durationMs > 0L }
+                            VideoInfo.probe(ctx, uri).let { info ->
+                                if (info.creationTime == null && captureTimes[uri] != null) info.copy(creationTime = captureTimes[uri]) else info
+                            }.takeIf { it.durationMs > 0L }
                         } catch (e: Exception) {
                             Log.w("SportCamHUD", "Nie udało się otworzyć $uri", e)
                             null
@@ -480,7 +567,7 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
                     cameraCache.clear()
                     cuts = emptyMap()
                     cutHistory = emptyList()
-                    if (!manualFit) clearTelemetry()
+                    if (!manualFit || cloudImport) clearTelemetry()
                 }
                 clearMarks()
                 cutHistory = emptyList()
@@ -504,10 +591,14 @@ class HudViewModel(app: Application) : AndroidViewModel(app) {
                 rebuildPreviewPlaylist(resumePosition)
                 status = "Wczytano ${videos.size} filmów do jednego projektu."
                 if (infos.size < uris.distinct().size) status += " Nie wszystkie pliki udało się odczytać."
+                else if (cloudAutoExport) autoReady = prepareCloudAutoExport()
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
-                status = "Nie udało się otworzyć filmu: ${e.message}"
+                status = "Nie udało się przygotować projektu: ${e.message}"
             } finally { busy = false }
-            if (dataset == null && autoGarmin && garminConnected) fetchFromGarmin()
+            if (autoReady) startExport()
+            else if (!cloudAutoExport && dataset == null && autoGarmin && garminConnected) fetchFromGarmin()
         }
     }
 
